@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
 import '../database/database.dart' as db;
+import '../semester/teaching_week.dart';
 
 class SemesterScheduleCache {
   const SemesterScheduleCache({
@@ -133,28 +134,26 @@ resolveSemesterScheduleItemsByDateKey({
     };
   }
 
-  final occurrencesByDateKey = <String, List<_ScheduledOccurrence>>{
+  final calendarDays = [
     for (final date in dates)
-      DateFormat('yyyy-MM-dd').format(date): <_ScheduledOccurrence>[],
+      (
+        date: date,
+        key: DateFormat('yyyy-MM-dd').format(date),
+        week: teachingWeekNumber(date: date, semesterStart: semesterStart),
+      ),
+  ];
+  final occurrencesByDateKey = <String, List<_ScheduledOccurrence>>{
+    for (final day in calendarDays) day.key: <_ScheduledOccurrence>[],
   };
-  final firstWeekMonday = semesterStart.subtract(
-    Duration(days: semesterStart.weekday - DateTime.monday),
-  );
 
   for (final course in cache.courses) {
-    for (final date in dates) {
-      final dayOffset = date.difference(semesterStart).inDays;
-      if (dayOffset < 0) {
-        continue;
-      }
-
-      final weekNumber = (date.difference(firstWeekMonday).inDays ~/ 7) + 1;
-      if (weekNumber > _fullWeekCount) continue;
-      final dateKey = DateFormat('yyyy-MM-dd').format(date);
-      final dayOccurrences = occurrencesByDateKey[dateKey]!;
+    for (final day in calendarDays) {
+      final weekNumber = day.week;
+      if (weekNumber == null || weekNumber > _fullWeekCount) continue;
+      final dayOccurrences = occurrencesByDateKey[day.key]!;
 
       for (final meeting in course.meetings) {
-        if (meeting.dayOfWeek != date.weekday ||
+        if (meeting.dayOfWeek != day.date.weekday ||
             !meeting.matchesWeek(weekNumber)) {
           continue;
         }

@@ -1,4 +1,5 @@
 import '../database/database.dart';
+import 'teaching_week.dart';
 
 /// Inclusive calendar dates, separate from the user's selected Learn semester.
 class AcademicTermDates {
@@ -10,6 +11,28 @@ class AcademicTermDates {
   final String id;
   final String start;
   final String end;
+
+  int? weekNumberFor(DateTime date) {
+    final first = DateTime.tryParse(start);
+    final last = DateTime.tryParse(end);
+    if (first == null || last == null) return null;
+    return teachingWeekNumber(
+      date: date,
+      semesterStart: first,
+      semesterEnd: last,
+    );
+  }
+
+  int? weekNumberForWeek(DateTime date) {
+    final first = DateTime.tryParse(start);
+    final last = DateTime.tryParse(end);
+    if (first == null || last == null) return null;
+    return teachingWeekNumberForWeek(
+      date: date,
+      semesterStart: first,
+      semesterEnd: last,
+    );
+  }
 
   bool contains(DateTime date) =>
       !date.isBefore(DateTime.parse(start)) &&

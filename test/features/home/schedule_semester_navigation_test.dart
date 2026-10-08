@@ -75,21 +75,21 @@ void main() {
     (tester) async {
       final fixture = await setup(tester);
       await tap(tester, find.byTooltip('查看整周课表'));
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
       await tester.dragFrom(
         tester.getCenter(find.byType(WeeklyTimetable)),
         const Offset(-400, 0),
       );
       await tester.pumpAndSettle();
       expect(find.text('切换课表学期？'), findsOneWidget);
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
-      expect(find.text('2026年 9/14 - 9/20'), findsNothing);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/14 - 9/20'), findsNothing);
       await tap(tester, find.text('留在当前学期'));
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
       await tap(tester, find.byTooltip('下一周'));
       await tap(tester, find.text('切换学期'));
-      expect(find.text('2026年 9/14 - 9/20'), findsOneWidget);
+      expect(find.textContaining('2026年 9/14 - 9/20'), findsOneWidget);
       expect(fixture.container.read(currentSemesterIdProvider), summer);
       expect(
         await fixture.database.getState(AppStateKeys.currentSemesterId),
@@ -158,15 +158,15 @@ void main() {
           DateTime(2026, 8, 10);
       await tester.pumpAndSettle();
       await tap(tester, find.byTooltip('查看整周课表'));
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
       await tap(tester, find.byTooltip('切换课表学期'));
       await tap(tester, find.text('2026-2027 秋季学期'));
-      expect(find.text('2026年 9/14 - 9/20'), findsOneWidget);
+      expect(find.textContaining('2026年 9/14 - 9/20'), findsOneWidget);
       await tap(tester, find.byTooltip('下一周'));
-      expect(find.text('2026年 9/21 - 9/27'), findsOneWidget);
+      expect(find.textContaining('2026年 9/21 - 9/27'), findsOneWidget);
       await tap(tester, find.byTooltip('切换课表学期'));
       await tap(tester, find.text('2025-2026 夏季学期'));
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
       expect(fixture.container.read(currentSemesterIdProvider), summer);
       await tap(tester, find.byTooltip('关闭课表'));
       expect(

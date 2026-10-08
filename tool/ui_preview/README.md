@@ -59,6 +59,10 @@ the logical viewport. `LEARNY_PREVIEW_WALLPAPER=warm_hills` and
 `LEARNY_PREVIEW_INTENSITY=65` select a saved wallpaper/intensity in the isolated
 preview database; they do not change application defaults or the user's settings.
 
+`LEARNY_PREVIEW_DATE=2026-10-08` fixes both demo dates and the application clock
+for reproducible teaching-week captures (week 4 in this sample). Omit it to keep
+the runner's original fixture behavior. This override is confined to the preview.
+
 `--plain-name 'render reading material while scrolling at phone pixel density'`
 uses a real 3× test view (1170×2532 physical, 390×844 logical), drags the actual
 home and settings scroll views, and captures 31 frames each at 40 ms intervals

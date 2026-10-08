@@ -98,7 +98,7 @@ void main() {
       resetView(tester);
       final dates = <DateTime>[];
       await pumpScheduleFixture(tester, width: 360, onDate: dates.add);
-      expect(find.text('周一 · 9/7'), findsOneWidget);
+      expect(find.textContaining('周一 · 9/7'), findsOneWidget);
       expect(find.text('今日课程'), findsNothing);
       expect(find.byTooltip('前一天'), findsNothing);
       expect(find.byTooltip('后一天'), findsNothing);
@@ -107,7 +107,7 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(dates.last, DateTime(2026, 9, 14));
-      expect(find.text('周一 · 9/14'), findsOneWidget);
+      expect(find.textContaining('周一 · 9/14'), findsOneWidget);
       await tester.tap(find.byTooltip('回到今天'));
       await tester.pumpAndSettle();
       expect(dates.last, scheduleToday);
@@ -141,14 +141,14 @@ void main() {
         900,
       );
       await tester.pumpAndSettle();
-      expect(find.text('2026年 9/14 - 9/20'), findsOneWidget);
+      expect(find.textContaining('2026年 9/14 - 9/20'), findsOneWidget);
       expect(dates, isEmpty);
       await tester.tapAt(const Offset(2, 450));
       await tester.pumpAndSettle();
       expect(find.byType(ScheduleDialog), findsNothing);
       await tester.tap(find.byTooltip('查看整周课表'));
       await tester.pumpAndSettle();
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(ScheduleDialog), findsNothing);
@@ -206,16 +206,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      expect(find.text('2026年 9/14 - 9/20'), findsOneWidget);
-      await tester.tap(find.text('2026年 9/14 - 9/20'));
+      expect(find.textContaining('2026年 9/14 - 9/20'), findsOneWidget);
+      await tester.tap(find.textContaining('2026年 9/14 - 9/20'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('21'));
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
-      expect(find.text('2026年 9/21 - 9/27'), findsOneWidget);
+      expect(find.textContaining('2026年 9/21 - 9/27'), findsOneWidget);
       await tester.tap(find.byTooltip('回到今天'));
       await tester.pumpAndSettle();
-      expect(find.text('2026年 9/7 - 9/13'), findsOneWidget);
+      expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
     },
   );
 

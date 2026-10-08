@@ -13,6 +13,7 @@ import 'schedule_status.dart';
 import 'weekly_timetable.dart';
 import 'schedule_pager.dart';
 import 'schedule_semester_confirmation.dart';
+import 'schedule_week_heading.dart';
 
 Future<void> showScheduleDialog(
   BuildContext context, {
@@ -333,8 +334,9 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
                       Expanded(
                         child: TextButton(
                           onPressed: _pickDate,
-                          child: Text(
-                            label,
+                          child: ScheduleWeekHeading(
+                            weekNumber: term?.weekNumberForWeek(_week),
+                            dateLabel: label,
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13,

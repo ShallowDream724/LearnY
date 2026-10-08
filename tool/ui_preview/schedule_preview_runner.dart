@@ -35,6 +35,9 @@ import '../../test/support/schedule_fixture.dart';
 void main() {
   if (Platform.environment['LEARNY_CAPTURE_UI'] != '1') return;
   final fontPath = Platform.environment['LEARNY_PREVIEW_FONT'];
+  final previewDate = DateTime.tryParse(
+    Platform.environment['LEARNY_PREVIEW_DATE'] ?? '',
+  );
   final captureRoutes = Platform.environment['LEARNY_PREVIEW_ROUTES']
       ?.split(',')
       .toSet();
@@ -70,7 +73,7 @@ void main() {
     await (FontLoader(
       AppFont.family,
     )..addFont(rootBundle.load(AppFont.asset))).load();
-    demo = await DemoEnvironment.create(now: scheduleToday);
+    demo = await DemoEnvironment.create(now: previewDate ?? scheduleToday);
     final wallpaper = Platform.environment['LEARNY_PREVIEW_WALLPAPER'];
     if (wallpaper != null) {
       await demo.database.setState(AppStateKeys.wallpaper, wallpaper);
@@ -123,6 +126,8 @@ void main() {
     child: ProviderScope(
       overrides: [
         ...demo.overrides,
+        if (previewDate != null)
+          minuteTickProvider.overrideWith((ref) => Stream.value(previewDate)),
         connectivityProvider.overrideWith((ref) => _Connected()),
         appSessionCoordinatorProvider.overrideWith(
           (ref) => AppSessionCoordinator(
@@ -311,7 +316,7 @@ void main() {
         tester.getRect(evening).bottom,
         greaterThan(tester.getRect(scrollable).bottom),
       );
-      final week = find.text('2026年 9/7 - 9/13');
+      final week = find.textContaining('2026年 9/7 - 9/13');
       final headerPosition = tester.getTopLeft(week);
       await capture(tester, key, 'weekly_lunch/phone_morning');
       // Use a real vertical drag through the nested week pager, not jumpTo.

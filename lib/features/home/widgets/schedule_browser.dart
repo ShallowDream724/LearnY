@@ -10,8 +10,10 @@ import '../../../core/design/typography.dart';
 import '../../../core/design/app_surfaces.dart';
 import '../../../core/schedule/schedule_models.dart';
 import '../../../core/schedule/schedule_projection.dart';
+import '../../../core/semester/teaching_week.dart';
 import 'schedule_status.dart';
 import 'schedule_pager.dart';
+import 'schedule_week_heading.dart';
 
 /// The home keeps a daily pager. Weekly browsing is a separate full-screen task.
 class ScheduleBrowser extends StatefulWidget {
@@ -123,10 +125,21 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
           children: [
             LayoutBuilder(
               builder: (context, constraints) {
-                final titleText = '${day.weekdayLabel} · $dateLabel';
                 final titleStyle = AppTypography.headlineSmall.copyWith(
                   color: c.text,
                   fontSize: desktopControls ? 18 : 16,
+                );
+                final titleHeading = ScheduleWeekHeading(
+                  weekNumber:
+                      widget.firstDate == null || widget.lastDate == null
+                      ? null
+                      : teachingWeekNumber(
+                          date: day.date,
+                          semesterStart: widget.firstDate!,
+                          semesterEnd: widget.lastDate,
+                        ),
+                  dateLabel: '${day.weekdayLabel} · $dateLabel',
+                  style: titleStyle,
                 );
                 final actionStyle = AppTypography.bodySmall.copyWith(
                   fontSize: 12,
@@ -151,7 +164,9 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
                     (!day.isToday ? textWidth('回到今天', actionStyle) + 16 : 0) +
                     (desktopControls ? 80 : 0);
                 final iconActions =
-                    textWidth(titleText, titleStyle) + actionWidth + 12 >
+                    textWidth(titleHeading.label, titleStyle) +
+                        actionWidth +
+                        12 >
                     constraints.maxWidth;
                 final title = Tooltip(
                   message: '选择日期',
@@ -164,7 +179,7 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
                       ),
                     ),
                     onPressed: _pickDate,
-                    child: Text(titleText, style: titleStyle),
+                    child: titleHeading,
                   ),
                 );
                 Widget action(
