@@ -61,7 +61,11 @@ class _StudyReadingInkState extends State<StudyReadingInk> {
     reduceMotion: MediaQuery.disableAnimationsOf(context),
     child: Material(
       type: MaterialType.transparency,
-      child: widget.builder(context, widget.colors),
+      // Material otherwise replaces the host's title style with bodyMedium.
+      // Preserve its complete text contract, including line limits/wrapping.
+      child: DefaultTextStyle.of(
+        context,
+      ).wrap(context, widget.builder(context, widget.colors)),
     ),
   );
 }

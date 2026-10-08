@@ -420,6 +420,71 @@ void main() {
   );
 
   testWidgets(
+    'reading ink preserves inherited title typography and explicit child styles',
+    (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        final titleStyle = theme.appBarTheme.titleTextStyle!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: [
+                  StudySliverAppBar(
+                    title: const Text('桌面页面标题'),
+                    actions: [
+                      TextButton(onPressed: () {}, child: const Text('整理课程')),
+                    ],
+                  ),
+                  SliverToBoxAdapter(
+                    child: DefaultTextStyle(
+                      style: titleStyle.copyWith(fontSize: 30, height: 1.6),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      child: StudyReadingInk(
+                        colors: [theme.colorScheme.onSurface],
+                        builder: (_, _) => const Column(
+                          children: [
+                            Text('继承样式'),
+                            Text('显式样式', style: TextStyle(fontSize: 20)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        TextStyle renderedStyle(String text) =>
+            tester.renderObject<RenderParagraph>(find.text(text)).text.style!;
+        final heading = renderedStyle('桌面页面标题');
+        expect(heading.fontSize, titleStyle.fontSize);
+        expect(heading.fontFamily, titleStyle.fontFamily);
+        expect(heading.height, titleStyle.height);
+        expect(heading.color, titleStyle.color);
+        final inherited = renderedStyle('继承样式');
+        expect(inherited.fontSize, 30);
+        expect(inherited.height, 1.6);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text('继承样式'),
+        );
+        expect(paragraph.maxLines, 1);
+        expect(paragraph.softWrap, isFalse);
+        expect(paragraph.overflow, TextOverflow.ellipsis);
+        final explicit = renderedStyle('显式样式');
+        expect(explicit.fontSize, 20);
+        expect(explicit.height, 1.6);
+        expect(renderedStyle('整理课程').fontSize, 14);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
     'header buttons have transparent resting material in both themes',
     (tester) async {
       for (final theme in [AppTheme.light, AppTheme.dark]) {
