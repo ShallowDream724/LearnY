@@ -80,7 +80,17 @@ class FileAssetActions {
             persistedFileId: item.persistedFileId,
             sourceKind: item.sourceKind,
             routeDataJson: item.routeData.toJsonString(),
+            sourceUploadTime: item.persistedFileId == null
+                ? null
+                : item.uploadTime,
           ),
+    );
+  }
+
+  Future<FileUpdateResult> update(FileDetailItem item) {
+    _ensureActive();
+    return _guardSession(
+      _ref.read(fileDownloadProvider.notifier).updateCourseFile(item),
     );
   }
 

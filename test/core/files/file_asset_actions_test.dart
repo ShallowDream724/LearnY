@@ -227,6 +227,7 @@ class _ControlledDownloadNotifier extends FileDownloadNotifier {
     String? persistedFileId,
     String sourceKind = 'generic',
     String? routeDataJson,
+    String? sourceUploadTime,
   }) async {
     downloadCalls++;
     state = {

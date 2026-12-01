@@ -32,41 +32,18 @@ void main() {
       );
     });
 
-    test(
-      'keeps a readable name while separating equal titles by asset key',
-      () {
-        final first = resolver.resolve(
-          title: 'lecture.pdf',
-          fileType: 'pdf',
-          assetKey: 'notification:course-a:file-1',
-        );
-        final second = resolver.resolve(
-          title: 'lecture.pdf',
-          fileType: 'pdf',
-          assetKey: 'notification:course-a:file-2',
-        );
-
-        expect(first.displayName, 'lecture.pdf');
-        expect(first.storedFileName, startsWith('lecture ['));
-        expect(first.storedFileName, endsWith('].pdf'));
-        expect(second.storedFileName, isNot(first.storedFileName));
-      },
-    );
+    test('keeps the original display name for a Windows device name', () {
+      final descriptor = resolver.resolve(title: 'NUL.pdf');
+      expect(descriptor.displayName, 'NUL.pdf');
+      expect(descriptor.storedFileName, 'NUL_.pdf');
+    });
 
     test('encodes path-illegal identity characters without collisions', () {
-      final encoded = resolver.resolve(
-        title: 'notes.txt',
-        assetKey: 'asset:*?/part',
-      );
-      final underscored = resolver.resolve(
-        title: 'notes.txt',
-        assetKey: 'asset:___part',
-      );
+      final encoded = encodeFileStorageIdentity('asset:*?/part');
+      final underscored = encodeFileStorageIdentity('asset:___part');
 
-      expect(encoded.storedFileName, isNot(contains('*')));
-      expect(encoded.storedFileName, isNot(contains('?')));
-      expect(encoded.storedFileName, isNot(contains('/')));
-      expect(encoded.storedFileName, isNot(underscored.storedFileName));
+      expect(encoded, 'asset%3A%2A%3F%2Fpart');
+      expect(encoded, isNot(underscored));
     });
   });
 }

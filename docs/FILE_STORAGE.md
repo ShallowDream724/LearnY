@@ -6,33 +6,50 @@ directory:
 ```text
 LearnY Files/
   <readable course name> [<encoded course id>]/
-    <readable file name> [<encoded asset key>].<extension>
+    <readable file name>.<extension>
 ```
 
-The readable parts make the workspace useful in a normal file manager. The
-encoded identifiers make course and asset identity part of the path, so courses
-with the same name and assets with the same title cannot overwrite one another.
-Identifiers use URI component encoding to remain stable and path safe.
+Course directories keep their encoded course identifiers. The cache registry
+tracks each asset's local path. Files use the original name with filesystem-safe
+characters. An occupied name adds a number, such as `Lecture 9 (2).pdf`.
+Downloads can transfer concurrently. Publication allocates names in sequence
+so same-title downloads keep distinct files.
 
 ## Compatibility
 
 `FileStorageWorkspaceService.prepare()` migrates the former `learnx_files` and
-`learny_files` roots into `LearnY Files`. It also materializes downloaded files
-at their identity-based paths and rewrites both course-file and cached-asset
-records only after the destination exists.
+`learny_files` roots into `LearnY Files`. It also normalizes registered filenames
+with the former asset ID suffix and rewrites the associated course-file and
+cached-asset records after the destination exists.
 
-Migration copies files referenced from older readable-name directories. It does
-not delete those source files or unrelated user-created files. Course-id legacy
-directories are merged into their identified course directory, preserving the
-existing conflict rule that keeps the non-empty, newer copy.
+Migration copies files referenced from older readable-name directories and keeps
+those source files. Course-id legacy directories are merged into their
+identified course directory. Colliding files keep separate names.
+
+## Course File Updates
+
+The time shown in the course list is Learn's `uploadTime`. A successful download
+records the source timestamp for its local copy. The list shows “待更新” and a
+refresh button when the regular sync reports a later timestamp. The reader
+shows “网络学堂上的文件有更新” and an “更新” button above the preview. Older
+downloads receive a one-time baseline from their file modification time when
+available. Opening a list or reader uses the synced metadata and local record.
+
+Either update button starts the same download. After payload validation, file
+sizes distinguish different-length files; SHA-256 compares equal-length files
+in streams. Identical content keeps the current file, records the newer source
+time and shows “新旧文件完全相同。” Different content publishes the replacement,
+retains the previous file as `Lecture 9.legacy.pdf` and shows the update result.
+Repeated replacements choose an unused legacy name. A failed update leaves the
+previous copy and version record available for retry.
 
 ## Download Publication
 
 Downloads are written to a unique staging file beside the final destination.
 The payload is checked for HTTP status, empty content, and session-expiry HTML
 before publication. A validated staging file is published with a same-directory
-rename. When replacing an existing destination, a temporary backup is retained
-until publication succeeds, allowing restoration if the rename fails.
+rename. The cache and course-file records are committed together. If publication
+or persistence fails, the previous copy can be restored from the retained file.
 
 Failed or rejected downloads remove their staging file. An existing valid
 download and its persisted cache record remain usable; Dio's default
@@ -62,7 +79,9 @@ in [SCHOOL_INTERFACES.md](SCHOOL_INTERFACES.md).
 ## PDF and ZIP Preview
 
 PDFs use the local `pdfrx` 2.2.24 Flutter viewer with `pdfrx_engine` 0.3.9/PDFium,
-after the download has been published. Reader controls, page navigation and
+after the download has been published. The local engine source captures the
+initialized PDF cache in its native reader to compile on Dart 3.13. Reader
+controls, page navigation and
 text selection live in `PdfPreviewSurface`. This engine version maps every
 Windows open failure to `PdfPasswordException`, so that error alone does not
 prove encryption; attempting to open an unpublished path was one such failure.
@@ -108,7 +127,7 @@ redownload stays in file details. `FileAssetActions` owns availability and shari
 including waiting for an active download's validated publication and merging
 duplicate preparation/share requests. Sharing or external opening from a list
 does not implicitly mark the item read. Download failures never pass a temporary
-or stale replacement path to the system share sheet. Read changes reuse the
+or a failed replacement path to the system share sheet. Read changes reuse the
 list's undo receipt where available; asynchronous feedback uses a captured
 `AppToastHost` so removal of the row cannot invalidate its UI context.
 

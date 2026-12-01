@@ -38,6 +38,7 @@ class FileCachePolicyService {
 
   Future<CachePolicyResult> enforceLimit({
     String? protectedAssetKey,
+    Set<String> protectedAssetKeys = const {},
     int? overrideLimitBytes,
   }) async {
     final limitBytes = await _resolveLimitBytes(
@@ -55,6 +56,7 @@ class FileCachePolicyService {
     for (final asset in assets) {
       final file = File(asset.localPath);
       if (!await file.exists()) {
+        if (protectedAssetKeys.contains(asset.assetKey)) continue;
         repairedAssetKeys.add(asset.assetKey);
         if (asset.fileSizeBytes > 0) {
           repairedBytes += asset.fileSizeBytes;
@@ -95,7 +97,8 @@ class FileCachePolicyService {
       if (totalBytes <= limitBytes) {
         break;
       }
-      if (candidate.asset.assetKey == protectedAssetKey) {
+      if (candidate.asset.assetKey == protectedAssetKey ||
+          protectedAssetKeys.contains(candidate.asset.assetKey)) {
         continue;
       }
 

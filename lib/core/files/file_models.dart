@@ -384,6 +384,7 @@ class FileDetailItem {
     this.persistedFileId,
     this.localDownloadState = 'none',
     this.localFilePath,
+    this.localVersionTime,
   });
 
   factory FileDetailItem.fromCourseFile(
@@ -409,6 +410,7 @@ class FileDetailItem {
       supportsReadState: true,
       localDownloadState: file.localDownloadState,
       localFilePath: file.localFilePath,
+      localVersionTime: file.localVersionTime,
     );
   }
 
@@ -488,6 +490,7 @@ class FileDetailItem {
   final bool supportsReadState;
   final String localDownloadState;
   final String? localFilePath;
+  final String? localVersionTime;
 
   FileDetailRouteData get routeData {
     if (persistedFileId != null &&

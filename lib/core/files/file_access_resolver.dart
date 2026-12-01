@@ -25,15 +25,9 @@ class FileAccessDescriptor {
 class FileAccessResolver {
   const FileAccessResolver();
 
-  FileAccessDescriptor resolve({
-    required String title,
-    String? fileType,
-    String? assetKey,
-  }) {
+  FileAccessDescriptor resolve({required String title, String? fileType}) {
     final displayName = _buildDisplayName(title: title, fileType: fileType);
-    final storedFileName = _sanitizeFileName(
-      _buildStoredFileName(displayName: displayName, assetKey: assetKey),
-    );
+    final storedFileName = _sanitizeFileName(displayName);
     final extension = p
         .extension(storedFileName)
         .replaceFirst('.', '')
@@ -47,23 +41,6 @@ class FileAccessResolver {
       extension: extension,
       mimeType: mimeType,
     );
-  }
-
-  String _buildStoredFileName({
-    required String displayName,
-    required String? assetKey,
-  }) {
-    final storageIdentity = assetKey ?? '';
-    if (storageIdentity.isEmpty) {
-      return displayName;
-    }
-
-    final extension = p.extension(displayName);
-    final baseName = extension.isEmpty
-        ? displayName
-        : displayName.substring(0, displayName.length - extension.length);
-    final identity = encodeFileStorageIdentity(storageIdentity);
-    return '$baseName [$identity]$extension';
   }
 
   String _buildDisplayName({required String title, String? fileType}) {
@@ -87,11 +64,21 @@ class FileAccessResolver {
 
   String _sanitizeFileName(String input) {
     final sanitized = input
-        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
         .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
-        .trim();
-    final withoutTrailingDots = sanitized.replaceAll(RegExp(r'[. ]+$'), '');
-    return withoutTrailingDots.isEmpty ? 'file' : withoutTrailingDots;
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')
+        .trim()
+        .replaceFirst(RegExp(r'[. ]+$'), '');
+    if (sanitized.isEmpty) {
+      return 'file';
+    }
+
+    final deviceName = RegExp(
+      r'^(CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]) *(?=\.|$)',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
+    return deviceName == null
+        ? sanitized
+        : sanitized.replaceRange(deviceName.end, deviceName.end, '_');
   }
 }
 

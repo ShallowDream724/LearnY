@@ -2,6 +2,8 @@
 //
 // Tables mirror the API models for local persistence.
 // Run `dart run build_runner build` to generate `database.g.dart`.
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 
 import '../utils/html_entities.dart';
@@ -106,6 +108,7 @@ class CourseFiles extends Table {
   TextColumn get localDownloadState =>
       text().withDefault(const Constant('none'))();
   TextColumn get localFilePath => text().nullable()();
+  TextColumn get localVersionTime => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -218,7 +221,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -287,11 +290,52 @@ class AppDatabase extends _$AppDatabase {
           }
         });
       }
+      if (from < 8) {
+        await transaction(() async {
+          if (!await _tableHasColumn('course_files', 'local_version_time')) {
+            await m.addColumn(courseFiles, courseFiles.localVersionTime);
+          }
+          await _backfillCourseFileVersions();
+        });
+      }
     },
   );
 
   Future<bool> _tableHasColumn(String tableName, String columnName) async {
     final rows = await customSelect('PRAGMA table_info($tableName)').get();
     return rows.any((row) => row.data['name'] == columnName);
+  }
+
+  Future<void> _backfillCourseFileVersions() async {
+    final legacyDownloads =
+        await (selectOnly(courseFiles)
+              ..addColumns([courseFiles.id, courseFiles.localFilePath])
+              ..where(
+                courseFiles.localDownloadState.equals('downloaded') &
+                    courseFiles.localFilePath.isNotNull() &
+                    courseFiles.localVersionTime.isNull(),
+              ))
+            .get();
+
+    for (final row in legacyDownloads) {
+      final path = row.read(courseFiles.localFilePath)!;
+      if (path.isEmpty) continue;
+
+      final FileStat stat;
+      try {
+        stat = await File(path).stat();
+      } on FileSystemException {
+        continue;
+      }
+      if (stat.type != FileSystemEntityType.file || stat.size == 0) continue;
+
+      await (update(
+        courseFiles,
+      )..where((file) => file.id.equals(row.read(courseFiles.id)!))).write(
+        CourseFilesCompanion(
+          localVersionTime: Value(stat.modified.toUtc().toIso8601String()),
+        ),
+      );
+    }
   }
 }

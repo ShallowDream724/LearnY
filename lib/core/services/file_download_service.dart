@@ -6,7 +6,7 @@
 //    download progress in real-time. The UI can show a progress bar.
 //
 // 2. **Persistent cache**: Downloaded files are stored in app documents dir
-//    under `files/<courseId>/`. The local path is persisted in the DB so we
+//    under `LearnY Files/<course>/`. The local path is persisted in the DB so we
 //    know which files are already downloaded.
 //
 // 3. **Open with system**: Uses `open_filex` to open downloaded files with
@@ -20,6 +20,7 @@
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
@@ -48,6 +49,9 @@ class FileDownloadState {
   // Only a published, readable file; never the future download destination.
   final String? localPath;
   final String? errorMessage;
+  final String? localVersionTime;
+  final int? contentRevision;
+  final bool isUpdating;
 
   const FileDownloadState({
     required this.fileId,
@@ -55,6 +59,9 @@ class FileDownloadState {
     this.progress = 0.0,
     this.localPath,
     this.errorMessage,
+    this.localVersionTime,
+    this.contentRevision,
+    this.isUpdating = false,
   });
 
   FileDownloadState copyWith({
@@ -69,11 +76,16 @@ class FileDownloadState {
       progress: progress ?? this.progress,
       localPath: localPath ?? this.localPath,
       errorMessage: errorMessage,
+      localVersionTime: localVersionTime,
+      contentRevision: contentRevision,
+      isUpdating: isUpdating,
     );
   }
 }
 
 enum DownloadStatus { none, downloading, downloaded, failed }
+
+enum FileUpdateResult { unchanged, replaced, downloaded }
 
 class DownloadedPayloadValidation {
   const DownloadedPayloadValidation({
@@ -129,7 +141,8 @@ class DownloadedPayloadInspector {
     final snippet = await _readSnippet(file);
     final lowerSnippet = snippet.toLowerCase();
 
-    if (looksLikeIdentityLoginPage(snippet) || looksLikeLearnSessionExpiredPage(snippet)) {
+    if (looksLikeIdentityLoginPage(snippet) ||
+        looksLikeLearnSessionExpiredPage(snippet)) {
       return const DownloadedPayloadValidation.invalid(
         errorMessage: '会话已过期，请重新登录',
         looksLikeSessionExpired: true,
@@ -159,7 +172,6 @@ class DownloadedPayloadInspector {
         trimmed.startsWith('<html') ||
         trimmed.startsWith('<?xml') && trimmed.contains('<html');
   }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -168,10 +180,12 @@ class DownloadedPayloadInspector {
 
 class FileDownloadNotifier
     extends StateNotifier<Map<String, FileDownloadState>> {
+  static int _nextContentRevision = 0;
+  static int _nextStagingFileId = 0;
   final Ref _ref;
 
-  /// Set of file IDs currently being downloaded (concurrent guard).
-  final Set<String> _activeDownloads = {};
+  final Map<String, Future<FileUpdateResult?>> _activeDownloads = {};
+  Future<void> _publicationTail = Future.value();
 
   FileDownloadNotifier(this._ref) : super({});
 
@@ -213,137 +227,234 @@ class FileDownloadNotifier
     String? persistedFileId,
     String sourceKind = 'generic',
     String? routeDataJson,
+    String? sourceUploadTime,
   }) async {
-    // Guard: don't double-download
-    if (_activeDownloads.contains(assetKey)) return;
-    _activeDownloads.add(assetKey);
-
-    String? previousLocalPath;
-    try {
-      previousLocalPath = await _resolveExistingLocalPath(assetKey);
-    } catch (_) {
-      // A stale registry entry must not prevent a fresh download attempt.
-    }
-
-    // Update state to downloading
-    _updateState(
+    await _joinDownload(
       assetKey,
-      FileDownloadState(
-        fileId: assetKey,
-        status: DownloadStatus.downloading,
-        progress: 0.0,
-        localPath: previousLocalPath,
+      () => _downloadAsset(
+        assetKey: assetKey,
+        courseId: courseId,
+        downloadUrl: downloadUrl,
+        fileName: fileName,
+        fileType: fileType,
+        persistedFileId: persistedFileId,
+        sourceKind: sourceKind,
+        routeDataJson: routeDataJson,
+        sourceUploadTime: sourceUploadTime,
       ),
     );
+  }
 
+  Future<FileUpdateResult> updateCourseFile(FileDetailItem item) async {
+    final result = await _joinDownload(
+      item.cacheKey,
+      () => _downloadAsset(
+        assetKey: item.cacheKey,
+        courseId: item.courseId,
+        downloadUrl: item.downloadUrl,
+        fileName: item.title,
+        fileType: item.fileType,
+        persistedFileId: item.persistedFileId,
+        sourceKind: item.sourceKind,
+        routeDataJson: item.routeData.toJsonString(),
+        sourceUploadTime: item.uploadTime,
+        compareExisting: true,
+      ),
+    );
+    if (result == null) {
+      throw StateError(getFileState(item.cacheKey).errorMessage ?? '文件更新失败');
+    }
+    return result;
+  }
+
+  Future<FileUpdateResult?> _joinDownload(
+    String assetKey,
+    Future<FileUpdateResult?> Function() download,
+  ) {
+    final active = _activeDownloads[assetKey];
+    if (active != null) return active;
+    final request = Future.microtask(download);
+    _activeDownloads[assetKey] = request;
+    return request.whenComplete(() {
+      if (identical(_activeDownloads[assetKey], request)) {
+        _activeDownloads.remove(assetKey);
+      }
+    });
+  }
+
+  Future<FileUpdateResult?> _downloadAsset({
+    required String assetKey,
+    required String courseId,
+    required String downloadUrl,
+    required String fileName,
+    required String? fileType,
+    required String? persistedFileId,
+    required String sourceKind,
+    required String? routeDataJson,
+    required String? sourceUploadTime,
+    bool compareExisting = false,
+  }) async {
+    final epoch = _ref.read(dataSessionEpochProvider);
+    bool isCurrentSession() =>
+        mounted && _ref.read(dataSessionEpochProvider) == epoch;
+    final previousState = state[assetKey];
+    var previousLocalPath = previousState?.localPath;
     String? temporaryPath;
-    String? publishedPath;
     try {
       final api = _ref.read(apiClientProvider);
+      final database = _ref.read(databaseProvider);
       final fileRepository = _ref.read(fileRepositoryProvider);
       final cachedAssetRepository = _ref.read(cachedAssetRepositoryProvider);
       final accessResolver = _ref.read(fileAccessResolverProvider);
       final payloadInspector = _ref.read(downloadedPayloadInspectorProvider);
-
-      // Create download directory
-      final downloadDir = await _ref
-          .read(fileStorageWorkspaceServiceProvider)
-          .ensureCourseDirectory(courseId: courseId);
-      if (!await downloadDir.exists()) {
-        await downloadDir.create(recursive: true);
-      }
+      final workspace = _ref.read(fileStorageWorkspaceServiceProvider);
+      final downloadDir = await workspace.ensureCourseDirectory(
+        courseId: courseId,
+      );
+      previousLocalPath = await _resolveExistingLocalPath(assetKey);
+      final localVersionTime = persistedFileId == null
+          ? null
+          : sourceUploadTime ??
+                (await fileRepository.getFileById(persistedFileId))?.uploadTime;
+      final transfer = FileDownloadState(
+        fileId: assetKey,
+        status: DownloadStatus.downloading,
+        localPath: previousLocalPath,
+        localVersionTime: previousState?.localVersionTime,
+        contentRevision: previousState?.contentRevision,
+        isUpdating: compareExisting && previousLocalPath != null,
+      );
+      if (!isCurrentSession()) return null;
+      _updateState(assetKey, transfer);
 
       final resolvedFileAccess = accessResolver.resolve(
         title: fileName,
         fileType: fileType,
-        assetKey: assetKey,
       );
-      final filePath = p.join(
-        downloadDir.path,
-        resolvedFileAccess.storedFileName,
-      );
-      publishedPath = filePath;
-      temporaryPath = await _uniqueSiblingPath(filePath, marker: 'download');
+      final stagedPath = await _uniqueStagingPath(downloadDir);
+      temporaryPath = stagedPath;
 
       await _downloadWithRecovery(
         api: api,
-        assetKey: assetKey,
+        transfer: transfer,
         downloadUrl: downloadUrl,
-        temporaryPath: temporaryPath,
-        availablePath: previousLocalPath,
+        temporaryPath: stagedPath,
         fileType: fileType,
         payloadInspector: payloadInspector,
+        isCurrentSession: isCurrentSession,
       );
-      await _publishValidatedDownload(
-        temporaryPath: temporaryPath,
-        publishedPath: filePath,
-      );
-      temporaryPath = null;
+      final stagedFile = File(stagedPath);
+      final fileSizeBytes = await stagedFile.length();
+      final oldPath = previousLocalPath;
+      File? oldFile = oldPath == null ? null : File(oldPath);
+      if (oldFile != null && !await oldFile.exists()) oldFile = null;
+      final unchanged =
+          compareExisting &&
+          oldFile != null &&
+          await _sameFileContent(oldFile, stagedFile, fileSizeBytes);
 
-      final downloadedFile = File(filePath);
-      final downloadedStat = await downloadedFile.stat();
-      final accessedAt = DateTime.now().toIso8601String();
+      return await _serializePublication(() async {
+        if (!isCurrentSession()) return null;
 
-      await cachedAssetRepository.saveDownloadedAsset(
-        assetKey: assetKey,
-        courseId: courseId,
-        title: fileName,
-        fileType: fileType ?? _fileTypeFromName(fileName),
-        localPath: filePath,
-        fileSizeBytes: downloadedStat.size,
-        persistedFileId: persistedFileId,
-        sourceKind: sourceKind,
-        routeDataJson: routeDataJson,
-        accessedAt: accessedAt,
-      );
+        final previousFile = oldFile != null && await oldFile.exists()
+            ? oldFile
+            : null;
+        final keepCurrent = unchanged && previousFile != null;
+        final filePath = keepCurrent
+            ? previousFile.path
+            : await workspace.availableFilePath(
+                directory: downloadDir,
+                fileName: resolvedFileAccess.storedFileName,
+                ownedPath: previousFile?.path,
+              );
+        Future<void> persistDownload() => database.transaction(() async {
+          if (!isCurrentSession()) throw StateError('账户已切换');
+          await cachedAssetRepository.saveDownloadedAsset(
+            assetKey: assetKey,
+            courseId: courseId,
+            title: fileName,
+            fileType: fileType ?? resolvedFileAccess.extension,
+            localPath: filePath,
+            fileSizeBytes: fileSizeBytes,
+            persistedFileId: persistedFileId,
+            sourceKind: sourceKind,
+            routeDataJson: routeDataJson,
+          );
+          if (persistedFileId != null) {
+            await fileRepository.updateDownloadState(
+              persistedFileId,
+              'downloaded',
+              filePath,
+              localVersionTime: localVersionTime,
+            );
+          }
+        });
 
-      // Update DB
-      if (persistedFileId != null) {
-        await fileRepository.updateDownloadState(
-          persistedFileId,
-          'downloaded',
-          filePath,
-        );
-      }
-
-      // Update state to downloaded
-      _updateState(
-        assetKey,
-        FileDownloadState(
-          fileId: assetKey,
-          status: DownloadStatus.downloaded,
-          progress: 1.0,
-          localPath: filePath,
-        ),
-      );
-
-      final policyResult = await _ref
-          .read(fileCachePolicyServiceProvider)
-          .enforceLimit(protectedAssetKey: assetKey);
-      final clearedKeys = {
-        ...policyResult.evictedAssetKeys,
-        ...policyResult.repairedAssetKeys,
-      };
-      if (clearedKeys.isNotEmpty) {
-        clearTrackedStates(clearedKeys);
-      }
-    } catch (e) {
-      String? existingPath;
-      for (final candidate in [publishedPath, previousLocalPath]) {
-        if (candidate != null && await File(candidate).exists()) {
-          existingPath = candidate;
-          break;
+        if (keepCurrent) {
+          await persistDownload();
+        } else {
+          String? legacyPath;
+          if (previousFile != null) {
+            final extension = p.extension(previousFile.path);
+            legacyPath = await workspace.availableFilePath(
+              directory: downloadDir,
+              fileName:
+                  '${p.basenameWithoutExtension(filePath)}.legacy$extension',
+            );
+            if (resolvedFileAccess.extension == 'zip') {
+              await _ref
+                  .read(archivePreviewServiceProvider)
+                  .clearExtractedContent(
+                    courseId: courseId,
+                    containerAssetKey: assetKey,
+                  );
+            }
+          }
+          await _publishValidatedDownload(
+            stagedFile: stagedFile,
+            publishedPath: filePath,
+            previousFile: previousFile,
+            legacyPath: legacyPath,
+            persist: persistDownload,
+          );
+          temporaryPath = null;
         }
-      }
-      if (existingPath != null && await File(existingPath).exists()) {
+
+        if (!isCurrentSession()) return null;
         _updateState(
           assetKey,
           FileDownloadState(
             fileId: assetKey,
             status: DownloadStatus.downloaded,
-            progress: 1.0,
-            localPath: existingPath,
-            errorMessage: e.toString(),
+            progress: 1,
+            localPath: filePath,
+            localVersionTime: localVersionTime,
+            contentRevision: keepCurrent
+                ? previousState?.contentRevision
+                : ++_nextContentRevision,
+          ),
+        );
+        await _applyCachePolicy();
+
+        if (keepCurrent) return FileUpdateResult.unchanged;
+        return previousFile == null
+            ? FileUpdateResult.downloaded
+            : FileUpdateResult.replaced;
+      });
+    } catch (error) {
+      if (!isCurrentSession()) return null;
+      final oldPath = previousLocalPath;
+      if (oldPath != null && await File(oldPath).exists()) {
+        _updateState(
+          assetKey,
+          FileDownloadState(
+            fileId: assetKey,
+            status: DownloadStatus.downloaded,
+            progress: 1,
+            localPath: oldPath,
+            localVersionTime: previousState?.localVersionTime,
+            contentRevision: previousState?.contentRevision,
+            errorMessage: error.toString(),
           ),
         );
       } else {
@@ -352,33 +463,69 @@ class FileDownloadNotifier
           FileDownloadState(
             fileId: assetKey,
             status: DownloadStatus.failed,
-            errorMessage: e.toString(),
+            errorMessage: error.toString(),
           ),
         );
       }
+      return null;
     } finally {
-      if (temporaryPath != null) {
-        await _deleteIfExists(temporaryPath);
-      }
-      _activeDownloads.remove(assetKey);
+      final stagedPath = temporaryPath;
+      if (stagedPath != null) await _deleteIfExists(stagedPath);
     }
+  }
+
+  Future<void> _applyCachePolicy() async {
+    try {
+      final policyResult = await _ref
+          .read(fileCachePolicyServiceProvider)
+          .enforceLimit(protectedAssetKeys: _activeDownloads.keys.toSet());
+      final clearedKeys = {
+        ...policyResult.evictedAssetKeys,
+        ...policyResult.repairedAssetKeys,
+      };
+      if (clearedKeys.isNotEmpty) {
+        clearTrackedStates(clearedKeys);
+      }
+    } on FileSystemException {
+      // Housekeeping can be retried when the cache is next opened.
+    }
+  }
+
+  Future<T> _serializePublication<T>(Future<T> Function() publish) {
+    final request = _publicationTail.then((_) => publish());
+    _publicationTail = request.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return request;
+  }
+
+  Future<bool> _sameFileContent(
+    File current,
+    File staged,
+    int stagedSize,
+  ) async {
+    if (await current.length() != stagedSize) return false;
+    final currentHash = await sha256.bind(current.openRead()).single;
+    final stagedHash = await sha256.bind(staged.openRead()).single;
+    return currentHash == stagedHash;
   }
 
   Future<Response<dynamic>> _downloadWithRecovery({
     required Learn2018Helper api,
-    required String assetKey,
+    required FileDownloadState transfer,
     required String downloadUrl,
     required String temporaryPath,
-    required String? availablePath,
     required String? fileType,
     required DownloadedPayloadInspector payloadInspector,
+    required bool Function() isCurrentSession,
   }) async {
     final firstResponse = await _performDownload(
       api: api,
-      assetKey: assetKey,
+      transfer: transfer,
       downloadUrl: downloadUrl,
       temporaryPath: temporaryPath,
-      availablePath: availablePath,
+      isCurrentSession: isCurrentSession,
     );
     final firstValidation = await payloadInspector.inspect(
       file: File(temporaryPath),
@@ -391,7 +538,8 @@ class FileDownloadNotifier
     }
 
     await _deleteIfExists(temporaryPath);
-    if (!firstValidation.looksLikeSessionExpired ||
+    if (!isCurrentSession() ||
+        !firstValidation.looksLikeSessionExpired ||
         !isLearnAssetUri(Uri.parse(downloadUrl))) {
       throw StateError(firstValidation.errorMessage ?? '文件下载失败');
     }
@@ -399,16 +547,16 @@ class FileDownloadNotifier
     final recovered = await _ref
         .read(sessionRecoveryCoordinatorProvider)
         .recoverSession(apiClient: api);
-    if (!recovered.recovered) {
+    if (!recovered.recovered || !isCurrentSession()) {
       throw StateError(firstValidation.errorMessage ?? '会话已过期，请重新登录');
     }
 
     final retryResponse = await _performDownload(
       api: api,
-      assetKey: assetKey,
+      transfer: transfer,
       downloadUrl: downloadUrl,
       temporaryPath: temporaryPath,
-      availablePath: availablePath,
+      isCurrentSession: isCurrentSession,
     );
     final retryValidation = await payloadInspector.inspect(
       file: File(temporaryPath),
@@ -425,87 +573,69 @@ class FileDownloadNotifier
 
   Future<Response<dynamic>> _performDownload({
     required Learn2018Helper api,
-    required String assetKey,
+    required FileDownloadState transfer,
     required String downloadUrl,
     required String temporaryPath,
-    required String? availablePath,
+    required bool Function() isCurrentSession,
   }) {
     return api.dio.download(
       withLearnAssetCsrf(Uri.parse(downloadUrl), api.getCSRFToken()).toString(),
       temporaryPath,
       options: Options(validateStatus: (_) => true),
       onReceiveProgress: (received, total) {
-        if (total > 0) {
-          final progress = received / total;
+        if (total > 0 && isCurrentSession()) {
           _updateState(
-            assetKey,
-            FileDownloadState(
-              fileId: assetKey,
-              status: DownloadStatus.downloading,
-              progress: progress,
-              localPath: availablePath,
-            ),
+            transfer.fileId,
+            transfer.copyWith(progress: received / total),
           );
         }
       },
     );
   }
 
-  Future<String> _uniqueSiblingPath(
-    String publishedPath, {
-    required String marker,
-  }) async {
-    var attempt = 0;
+  Future<String> _uniqueStagingPath(Directory directory) async {
     while (true) {
-      final suffix = '${DateTime.now().microsecondsSinceEpoch}-$pid-$attempt';
-      final candidate = p.join(
-        p.dirname(publishedPath),
-        '.learny-$marker-$suffix.tmp',
-      );
+      final suffix =
+          '${DateTime.now().microsecondsSinceEpoch}-$pid-${++_nextStagingFileId}';
+      final candidate = p.join(directory.path, '.learny-download-$suffix.tmp');
       if (!await File(candidate).exists()) {
         return candidate;
       }
-      attempt++;
     }
   }
 
   Future<void> _publishValidatedDownload({
-    required String temporaryPath,
+    required File stagedFile,
     required String publishedPath,
+    required File? previousFile,
+    required String? legacyPath,
+    required Future<void> Function() persist,
   }) async {
-    final stagedFile = File(temporaryPath);
-    if (!await stagedFile.exists()) {
-      throw StateError('文件下载失败 (temporary file missing)');
-    }
-
-    final publishedFile = File(publishedPath);
-    String? backupPath;
-    var preserveBackup = false;
-    if (await publishedFile.exists()) {
-      backupPath = await _uniqueSiblingPath(publishedPath, marker: 'backup');
-      await publishedFile.copy(backupPath);
-    }
-
+    final movePrevious =
+        previousFile != null &&
+        p.equals(p.dirname(previousFile.path), p.dirname(publishedPath));
+    File? legacyFile;
+    var published = false;
     try {
+      if (previousFile != null && legacyPath != null) {
+        legacyFile = movePrevious
+            ? await previousFile.rename(legacyPath)
+            : await previousFile.copy(legacyPath);
+      }
       await stagedFile.rename(publishedPath);
+      published = true;
+      await persist();
     } catch (_) {
-      if (backupPath != null &&
-          await File(backupPath).exists() &&
-          !await publishedFile.exists()) {
-        try {
-          await File(backupPath).rename(publishedPath);
-          backupPath = null;
-        } on FileSystemException {
-          // Preserve the last good copy if the destination cannot be restored.
-          preserveBackup = true;
-          rethrow;
+      if (movePrevious && legacyFile != null) {
+        await legacyFile.rename(previousFile.path);
+        if (published && !p.equals(previousFile.path, publishedPath)) {
+          await _deleteIfExists(publishedPath);
         }
+      } else {
+        if (published) await _deleteIfExists(publishedPath);
+        if (legacyFile != null) await _deleteIfExists(legacyFile.path);
       }
       rethrow;
-    } finally {
-      if (backupPath != null && !preserveBackup) {
-        await _deleteIfExists(backupPath);
-      }
     }
   }
 
@@ -602,6 +732,7 @@ class FileDownloadNotifier
             status: DownloadStatus.downloaded,
             progress: 1.0,
             localPath: f.localFilePath,
+            localVersionTime: f.localVersionTime,
           );
         } else {
           // File was deleted externally — reset
@@ -767,14 +898,6 @@ class FileDownloadNotifier
       ).toJsonString(),
       accessedAt: accessedAt,
     );
-  }
-
-  String _fileTypeFromName(String fileName) {
-    final dotIndex = fileName.lastIndexOf('.');
-    if (dotIndex == -1 || dotIndex >= fileName.length - 1) {
-      return '';
-    }
-    return fileName.substring(dotIndex + 1).toLowerCase();
   }
 }
 

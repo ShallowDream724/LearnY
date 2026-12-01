@@ -2217,6 +2217,17 @@ class $CourseFilesTable extends CourseFiles
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _localVersionTimeMeta = const VerificationMeta(
+    'localVersionTime',
+  );
+  @override
+  late final GeneratedColumn<String> localVersionTime = GeneratedColumn<String>(
+    'local_version_time',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -2240,6 +2251,7 @@ class $CourseFilesTable extends CourseFiles
     comment,
     localDownloadState,
     localFilePath,
+    localVersionTime,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2411,6 +2423,15 @@ class $CourseFilesTable extends CourseFiles
         ),
       );
     }
+    if (data.containsKey('local_version_time')) {
+      context.handle(
+        _localVersionTimeMeta,
+        localVersionTime.isAcceptableOrUnknown(
+          data['local_version_time']!,
+          _localVersionTimeMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2504,6 +2525,10 @@ class $CourseFilesTable extends CourseFiles
         DriftSqlType.string,
         data['${effectivePrefix}local_file_path'],
       ),
+      localVersionTime: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}local_version_time'],
+      ),
     );
   }
 
@@ -2537,6 +2562,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
   /// Local download state: 'none', 'downloading', 'downloaded', 'failed'
   final String localDownloadState;
   final String? localFilePath;
+  final String? localVersionTime;
   const CourseFile({
     required this.id,
     required this.courseId,
@@ -2559,6 +2585,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
     this.comment,
     required this.localDownloadState,
     this.localFilePath,
+    this.localVersionTime,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2593,6 +2620,9 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
     map['local_download_state'] = Variable<String>(localDownloadState);
     if (!nullToAbsent || localFilePath != null) {
       map['local_file_path'] = Variable<String>(localFilePath);
+    }
+    if (!nullToAbsent || localVersionTime != null) {
+      map['local_version_time'] = Variable<String>(localVersionTime);
     }
     return map;
   }
@@ -2630,6 +2660,9 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
       localFilePath: localFilePath == null && nullToAbsent
           ? const Value.absent()
           : Value(localFilePath),
+      localVersionTime: localVersionTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(localVersionTime),
     );
   }
 
@@ -2662,6 +2695,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
         json['localDownloadState'],
       ),
       localFilePath: serializer.fromJson<String?>(json['localFilePath']),
+      localVersionTime: serializer.fromJson<String?>(json['localVersionTime']),
     );
   }
   @override
@@ -2689,6 +2723,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
       'comment': serializer.toJson<String?>(comment),
       'localDownloadState': serializer.toJson<String>(localDownloadState),
       'localFilePath': serializer.toJson<String?>(localFilePath),
+      'localVersionTime': serializer.toJson<String?>(localVersionTime),
     };
   }
 
@@ -2714,6 +2749,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
     Value<String?> comment = const Value.absent(),
     String? localDownloadState,
     Value<String?> localFilePath = const Value.absent(),
+    Value<String?> localVersionTime = const Value.absent(),
   }) => CourseFile(
     id: id ?? this.id,
     courseId: courseId ?? this.courseId,
@@ -2740,6 +2776,9 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
     localFilePath: localFilePath.present
         ? localFilePath.value
         : this.localFilePath,
+    localVersionTime: localVersionTime.present
+        ? localVersionTime.value
+        : this.localVersionTime,
   );
   CourseFile copyWithCompanion(CourseFilesCompanion data) {
     return CourseFile(
@@ -2788,6 +2827,9 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
       localFilePath: data.localFilePath.present
           ? data.localFilePath.value
           : this.localFilePath,
+      localVersionTime: data.localVersionTime.present
+          ? data.localVersionTime.value
+          : this.localVersionTime,
     );
   }
 
@@ -2814,7 +2856,8 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
           ..write('isFavorite: $isFavorite, ')
           ..write('comment: $comment, ')
           ..write('localDownloadState: $localDownloadState, ')
-          ..write('localFilePath: $localFilePath')
+          ..write('localFilePath: $localFilePath, ')
+          ..write('localVersionTime: $localVersionTime')
           ..write(')'))
         .toString();
   }
@@ -2842,6 +2885,7 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
     comment,
     localDownloadState,
     localFilePath,
+    localVersionTime,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2867,7 +2911,8 @@ class CourseFile extends DataClass implements Insertable<CourseFile> {
           other.isFavorite == this.isFavorite &&
           other.comment == this.comment &&
           other.localDownloadState == this.localDownloadState &&
-          other.localFilePath == this.localFilePath);
+          other.localFilePath == this.localFilePath &&
+          other.localVersionTime == this.localVersionTime);
 }
 
 class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
@@ -2892,6 +2937,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
   final Value<String?> comment;
   final Value<String> localDownloadState;
   final Value<String?> localFilePath;
+  final Value<String?> localVersionTime;
   final Value<int> rowid;
   const CourseFilesCompanion({
     this.id = const Value.absent(),
@@ -2915,6 +2961,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
     this.comment = const Value.absent(),
     this.localDownloadState = const Value.absent(),
     this.localFilePath = const Value.absent(),
+    this.localVersionTime = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CourseFilesCompanion.insert({
@@ -2939,6 +2986,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
     this.comment = const Value.absent(),
     this.localDownloadState = const Value.absent(),
     this.localFilePath = const Value.absent(),
+    this.localVersionTime = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        courseId = Value(courseId),
@@ -2969,6 +3017,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
     Expression<String>? comment,
     Expression<String>? localDownloadState,
     Expression<String>? localFilePath,
+    Expression<String>? localVersionTime,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2994,6 +3043,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
       if (localDownloadState != null)
         'local_download_state': localDownloadState,
       if (localFilePath != null) 'local_file_path': localFilePath,
+      if (localVersionTime != null) 'local_version_time': localVersionTime,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3020,6 +3070,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
     Value<String?>? comment,
     Value<String>? localDownloadState,
     Value<String?>? localFilePath,
+    Value<String?>? localVersionTime,
     Value<int>? rowid,
   }) {
     return CourseFilesCompanion(
@@ -3044,6 +3095,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
       comment: comment ?? this.comment,
       localDownloadState: localDownloadState ?? this.localDownloadState,
       localFilePath: localFilePath ?? this.localFilePath,
+      localVersionTime: localVersionTime ?? this.localVersionTime,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3114,6 +3166,9 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
     if (localFilePath.present) {
       map['local_file_path'] = Variable<String>(localFilePath.value);
     }
+    if (localVersionTime.present) {
+      map['local_version_time'] = Variable<String>(localVersionTime.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3144,6 +3199,7 @@ class CourseFilesCompanion extends UpdateCompanion<CourseFile> {
           ..write('comment: $comment, ')
           ..write('localDownloadState: $localDownloadState, ')
           ..write('localFilePath: $localFilePath, ')
+          ..write('localVersionTime: $localVersionTime, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -7331,6 +7387,7 @@ typedef $$CourseFilesTableCreateCompanionBuilder =
       Value<String?> comment,
       Value<String> localDownloadState,
       Value<String?> localFilePath,
+      Value<String?> localVersionTime,
       Value<int> rowid,
     });
 typedef $$CourseFilesTableUpdateCompanionBuilder =
@@ -7356,6 +7413,7 @@ typedef $$CourseFilesTableUpdateCompanionBuilder =
       Value<String?> comment,
       Value<String> localDownloadState,
       Value<String?> localFilePath,
+      Value<String?> localVersionTime,
       Value<int> rowid,
     });
 
@@ -7470,6 +7528,11 @@ class $$CourseFilesTableFilterComposer
 
   ColumnFilters<String> get localFilePath => $composableBuilder(
     column: $table.localFilePath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get localVersionTime => $composableBuilder(
+    column: $table.localVersionTime,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7587,6 +7650,11 @@ class $$CourseFilesTableOrderingComposer
     column: $table.localFilePath,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get localVersionTime => $composableBuilder(
+    column: $table.localVersionTime,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CourseFilesTableAnnotationComposer
@@ -7684,6 +7752,11 @@ class $$CourseFilesTableAnnotationComposer
     column: $table.localFilePath,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get localVersionTime => $composableBuilder(
+    column: $table.localVersionTime,
+    builder: (column) => column,
+  );
 }
 
 class $$CourseFilesTableTableManager
@@ -7738,6 +7811,7 @@ class $$CourseFilesTableTableManager
                 Value<String?> comment = const Value.absent(),
                 Value<String> localDownloadState = const Value.absent(),
                 Value<String?> localFilePath = const Value.absent(),
+                Value<String?> localVersionTime = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CourseFilesCompanion(
                 id: id,
@@ -7761,6 +7835,7 @@ class $$CourseFilesTableTableManager
                 comment: comment,
                 localDownloadState: localDownloadState,
                 localFilePath: localFilePath,
+                localVersionTime: localVersionTime,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7786,6 +7861,7 @@ class $$CourseFilesTableTableManager
                 Value<String?> comment = const Value.absent(),
                 Value<String> localDownloadState = const Value.absent(),
                 Value<String?> localFilePath = const Value.absent(),
+                Value<String?> localVersionTime = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CourseFilesCompanion.insert(
                 id: id,
@@ -7809,6 +7885,7 @@ class $$CourseFilesTableTableManager
                 comment: comment,
                 localDownloadState: localDownloadState,
                 localFilePath: localFilePath,
+                localVersionTime: localVersionTime,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

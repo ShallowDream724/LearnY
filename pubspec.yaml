@@ -47,6 +47,7 @@ dependencies:
   path_provider: ^2.1.5
   path: ^1.9.1
   mime: ^2.0.0
+  crypto: ^3.0.7
   archive: ^4.0.9
   xml: ^6.6.1
   share_plus: ^10.1.4
@@ -90,6 +91,8 @@ dev_dependencies:
 dependency_overrides:
   pdfrx:
     path: third_party/pdfrx
+  pdfrx_engine:
+    path: third_party/pdfrx_engine
   flutter_secure_storage_windows:
     path: third_party/flutter_secure_storage_windows
   webview_windows:

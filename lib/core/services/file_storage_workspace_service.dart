@@ -16,6 +16,23 @@ const List<String> legacyFileStorageFolderNames = <String>[
   'learny_files',
 ];
 
+typedef _RegisteredDownload = ({
+  String id,
+  String courseId,
+  String title,
+  String fileType,
+  String? localPath,
+  String? persistedFileId,
+  bool isCourseFile,
+});
+
+typedef _MigrationSource = ({
+  File file,
+  DateTime modified,
+  bool inCourseDirectory,
+  bool hasLegacyName,
+});
+
 class FileStorageWorkspaceService {
   FileStorageWorkspaceService({
     required AppDatabase database,
@@ -54,6 +71,26 @@ class FileStorageWorkspaceService {
     return Directory(p.join(root.path, '.archive'));
   }
 
+  Future<String> availableFilePath({
+    required Directory directory,
+    required String fileName,
+    String? ownedPath,
+  }) async {
+    final extension = p.extension(fileName);
+    final baseName = p.basenameWithoutExtension(fileName);
+    var candidate = p.join(directory.path, fileName);
+    for (var suffix = 2; ; suffix++) {
+      final type = await FileSystemEntity.type(candidate, followLinks: false);
+      if (type == FileSystemEntityType.notFound ||
+          (type == FileSystemEntityType.file &&
+              ownedPath != null &&
+              p.equals(candidate, ownedPath))) {
+        return candidate;
+      }
+      candidate = p.join(directory.path, '$baseName ($suffix)$extension');
+    }
+  }
+
   Future<Directory> ensureCourseDirectory({
     required String courseId,
     String? courseName,
@@ -76,10 +113,6 @@ class FileStorageWorkspaceService {
     if (await legacyDirectory.exists() &&
         !p.equals(legacyDirectory.path, preferredDirectory.path)) {
       await _migrateLegacyRoot(legacyDirectory, preferredDirectory);
-      await _rewritePersistedPaths(
-        fromPrefix: legacyDirectory.path,
-        toPrefix: preferredDirectory.path,
-      );
       return preferredDirectory;
     }
 
@@ -92,16 +125,10 @@ class FileStorageWorkspaceService {
     final legacyRoots = await _legacyRootDirectories();
 
     for (final legacyRoot in legacyRoots) {
-      if (p.equals(legacyRoot.path, primaryRoot.path)) {
-        continue;
-      }
-      if (await legacyRoot.exists()) {
+      if (!p.equals(legacyRoot.path, primaryRoot.path) &&
+          await legacyRoot.exists()) {
         await _migrateLegacyRoot(legacyRoot, primaryRoot);
       }
-      await _rewritePersistedPaths(
-        fromPrefix: legacyRoot.path,
-        toPrefix: primaryRoot.path,
-      );
     }
 
     await _migrateCourseDirectories(primaryRoot);
@@ -126,143 +153,150 @@ class FileStorageWorkspaceService {
     Directory legacyRoot,
     Directory primaryRoot,
   ) async {
-    if (!await legacyRoot.exists()) {
+    if (await FileSystemEntity.type(legacyRoot.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
       return;
     }
-
-    await _mergeDirectoryContents(source: legacyRoot, target: primaryRoot);
-    if (await legacyRoot.exists()) {
-      try {
-        await legacyRoot.delete(recursive: true);
-      } on FileSystemException {
-        // Best effort: the new workspace is already usable as long as the
-        // moved/copied files exist at the target location. A later launch can
-        // retry removing any leftover legacy shell.
+    final registrationsByPath = <String, List<_RegisteredDownload>>{};
+    for (final registration in await _registeredDownloads()) {
+      final path = registration.localPath;
+      if (path != null && path.isNotEmpty) {
+        registrationsByPath
+            .putIfAbsent(_pathKey(path), () => [])
+            .add(registration);
       }
     }
+    await _mergeDirectoryContents(
+      source: legacyRoot,
+      target: primaryRoot,
+      registrationsByPath: registrationsByPath,
+    );
   }
 
   Future<void> _mergeDirectoryContents({
     required Directory source,
     required Directory target,
+    required Map<String, List<_RegisteredDownload>> registrationsByPath,
   }) async {
-    await target.create(recursive: true);
+    if (!await _tryCreateDirectory(target)) {
+      return;
+    }
 
     await for (final entity in source.list(
       recursive: false,
       followLinks: false,
     )) {
-      final relativePath = p.relative(entity.path, from: source.path);
-      final targetPath = p.join(target.path, relativePath);
-
+      final fileName = p.basename(entity.path);
       if (entity is Directory) {
         await _mergeDirectoryContents(
           source: entity,
-          target: Directory(targetPath),
+          target: Directory(p.join(target.path, fileName)),
+          registrationsByPath: registrationsByPath,
         );
-        if (await entity.exists()) {
-          try {
-            await entity.delete(recursive: true);
-          } on FileSystemException {
-            // Ignore and keep retrying higher up; files have already been
-            // materialized into the target tree.
-          }
-        }
-        continue;
-      }
-
-      if (entity is! File) {
-        continue;
-      }
-
-      final targetFile = File(targetPath);
-      if (!await targetFile.parent.exists()) {
-        await targetFile.parent.create(recursive: true);
-      }
-
-      if (!await targetFile.exists()) {
-        await _moveFileOrCopyFallback(source: entity, target: targetFile);
-        continue;
-      }
-
-      final sourceStat = await entity.stat();
-      final targetStat = await targetFile.stat();
-      final shouldReplaceTarget =
-          sourceStat.size > 0 &&
-          (targetStat.size == 0 ||
-              sourceStat.modified.isAfter(targetStat.modified));
-
-      if (shouldReplaceTarget) {
-        await targetFile.delete();
-        await _moveFileOrCopyFallback(source: entity, target: targetFile);
-      } else {
-        try {
-          await entity.delete();
-        } on FileSystemException {
-          // The source copy is stale, but the target copy is already the one we
-          // want to keep. Leaving the old copy behind is acceptable until a
-          // later cleanup pass can remove it.
+      } else if (entity is File) {
+        final copiedFile = await _copyToAvailablePath(
+          source: entity,
+          directory: target,
+          fileName: fileName,
+          modified: (await entity.stat()).modified,
+        );
+        if (copiedFile != null) {
+          final registrations =
+              registrationsByPath[_pathKey(entity.path)] ?? const [];
+          await _recordCopiedPath(registrations, copiedFile);
+          await _tryDelete(entity);
         }
       }
     }
+    await _tryDelete(source);
   }
 
-  Future<void> _moveFileOrCopyFallback({
-    required File source,
-    required File target,
-  }) async {
+  Future<bool> _tryCreateDirectory(Directory directory) async {
+    final type = await FileSystemEntity.type(
+      directory.path,
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.directory) {
+      return true;
+    }
+    if (type != FileSystemEntityType.notFound) {
+      return false;
+    }
     try {
-      await source.rename(target.path);
-      return;
+      await directory.create(recursive: true);
+      return true;
     } on FileSystemException {
-      await source.copy(target.path);
-      try {
-        await source.delete();
-      } on FileSystemException {
-        // Keep the copied target; the leftover source can be cleaned later.
-      }
+      return false;
     }
   }
 
-  Future<void> _rewritePersistedPaths({
-    required String fromPrefix,
-    required String toPrefix,
-  }) async {
-    if (_normalizePathForComparison(fromPrefix) ==
-        _normalizePathForComparison(toPrefix)) {
+  Future<void> _tryDelete(FileSystemEntity entity) async {
+    try {
+      await entity.delete();
+    } on FileSystemException {
+      // Keep locked files and directories with remaining contents.
+    }
+  }
+
+  Future<List<_RegisteredDownload>> _registeredDownloads() async {
+    final files = await _database.getAllFiles();
+    final cachedAssets = await _database.getAllCachedAssets();
+    return [
+      for (final file in files)
+        (
+          id: file.id,
+          courseId: file.courseId,
+          title: file.title,
+          fileType: file.fileType,
+          localPath: file.localFilePath,
+          persistedFileId: file.id,
+          isCourseFile: true,
+        ),
+      for (final asset in cachedAssets)
+        (
+          id: asset.assetKey,
+          courseId: asset.courseId,
+          title: asset.title,
+          fileType: asset.fileType,
+          localPath: asset.localPath,
+          persistedFileId: asset.persistedFileId,
+          isCourseFile: false,
+        ),
+    ];
+  }
+
+  Future<void> _recordCopiedPath(
+    List<_RegisteredDownload> registrations,
+    File copy,
+  ) async {
+    try {
+      await _updateRegistrations(registrations, copy.path);
+    } catch (_) {
+      await _tryDelete(copy);
+      rethrow;
+    }
+  }
+
+  Future<void> _updateRegistrations(
+    List<_RegisteredDownload> registrations,
+    String path,
+  ) async {
+    final changed = registrations.where(
+      (registration) =>
+          registration.localPath != path &&
+          (!registration.isCourseFile ||
+              (registration.localPath?.isNotEmpty ?? false)),
+    );
+    if (changed.isEmpty) {
       return;
     }
-
     await _database.transaction(() async {
-      for (final file in await _database.getAllFiles()) {
-        final localPath = file.localFilePath;
-        if (localPath == null || localPath.isEmpty) {
-          continue;
+      for (final registration in changed) {
+        if (registration.isCourseFile) {
+          await _database.updateFileLocalPath(registration.id, path);
+        } else {
+          await _database.updateCachedAssetLocalPath(registration.id, path);
         }
-        final rewrittenPath = _rebasePersistedPath(
-          localPath,
-          fromPrefix: fromPrefix,
-          toPrefix: toPrefix,
-        );
-        if (rewrittenPath == null || rewrittenPath == localPath) {
-          continue;
-        }
-        await _database.updateFileLocalPath(file.id, rewrittenPath);
-      }
-
-      for (final asset in await _database.getAllCachedAssets()) {
-        final rewrittenPath = _rebasePersistedPath(
-          asset.localPath,
-          fromPrefix: fromPrefix,
-          toPrefix: toPrefix,
-        );
-        if (rewrittenPath == null || rewrittenPath == asset.localPath) {
-          continue;
-        }
-        await _database.updateCachedAssetLocalPath(
-          asset.assetKey,
-          rewrittenPath,
-        );
       }
     });
   }
@@ -292,10 +326,6 @@ class FileStorageWorkspaceService {
       }
 
       await _migrateLegacyRoot(legacyDirectory, preferredDirectory);
-      await _rewritePersistedPaths(
-        fromPrefix: legacyDirectory.path,
-        toPrefix: preferredDirectory.path,
-      );
     }
   }
 
@@ -306,136 +336,157 @@ class FileStorageWorkspaceService {
     }
 
     final directoryNamesByCourseId = _directoryNamesByCourseId(courses);
-    final cachedAssets = await _database.getAllCachedAssets();
-    final targetPathByPersistedFileId = <String, String>{};
-    for (final asset in cachedAssets) {
-      final persistedFileId = asset.persistedFileId;
-      if (persistedFileId != null && persistedFileId.isNotEmpty) {
-        final courseDirectoryName = directoryNamesByCourseId[asset.courseId];
-        if (courseDirectoryName != null) {
-          targetPathByPersistedFileId[persistedFileId] = p.join(
-            primaryRoot.path,
-            courseDirectoryName,
-            _fileAccessResolver
-                .resolve(
-                  title: asset.title,
-                  fileType: asset.fileType,
-                  assetKey: asset.assetKey,
-                )
-                .storedFileName,
-          );
-        }
+    final registrations = await _registeredDownloads();
+    final courseFileKeys = {
+      for (final row in registrations)
+        if (row.isCourseFile) (row.courseId, row.id),
+    };
+    final downloads = <(String, String, bool), List<_RegisteredDownload>>{};
+    for (final row in registrations) {
+      final persistedId = row.persistedFileId;
+      final isLinked = (persistedId?.isNotEmpty ?? false);
+      final key = (
+        row.courseId,
+        isLinked ? persistedId! : row.id,
+        isLinked || courseFileKeys.contains((row.courseId, row.id)),
+      );
+      downloads.putIfAbsent(key, () => []).add(row);
+    }
+
+    // Multiple logical downloads can reference the same legacy path.
+    final references = <String, int>{};
+    for (final download in downloads.values) {
+      for (final path in _recordedPaths(download).keys) {
+        references.update(path, (count) => count + 1, ifAbsent: () => 1);
       }
     }
 
-    await _database.transaction(() async {
-      for (final asset in cachedAssets) {
-        if (asset.localPath.isEmpty) {
-          continue;
-        }
-        final courseDirectoryName = directoryNamesByCourseId[asset.courseId];
-        if (courseDirectoryName == null) {
-          continue;
-        }
-        final storedFileName = _fileAccessResolver
-            .resolve(
-              title: asset.title,
-              fileType: asset.fileType,
-              assetKey: asset.assetKey,
-            )
-            .storedFileName;
-        final targetPath = p.join(
-          primaryRoot.path,
-          courseDirectoryName,
-          storedFileName,
-        );
-        if (!await _materializeMigratedFile(
-          sourcePath: asset.localPath,
-          targetPath: targetPath,
-        )) {
-          continue;
-        }
-        if (!p.equals(p.normalize(asset.localPath), p.normalize(targetPath))) {
-          await _database.updateCachedAssetLocalPath(
-            asset.assetKey,
-            targetPath,
-          );
-        }
+    for (final download in downloads.values) {
+      final record = download.first;
+      final courseDirectoryName = directoryNamesByCourseId[record.courseId];
+      if (courseDirectoryName == null) {
+        continue;
+      }
+      final directory = Directory(
+        p.join(primaryRoot.path, courseDirectoryName),
+      );
+      final fileName = _fileAccessResolver
+          .resolve(title: record.title, fileType: record.fileType)
+          .storedFileName;
+      final source = await _selectMigrationSource(
+        download,
+        directory,
+        fileName,
+      );
+      if (source == null) {
+        continue;
       }
 
-      for (final file in await _database.getAllFiles()) {
-        final localPath = file.localFilePath;
-        if (localPath == null || localPath.isEmpty) {
-          continue;
-        }
-        final courseDirectoryName = directoryNamesByCourseId[file.courseId];
-        if (courseDirectoryName == null) {
-          continue;
-        }
-        final targetPath =
-            targetPathByPersistedFileId[file.id] ??
-            p.join(
-              primaryRoot.path,
-              courseDirectoryName,
-              _fileAccessResolver
-                  .resolve(
-                    title: file.title,
-                    fileType: file.fileType,
-                    assetKey: file.id,
-                  )
-                  .storedFileName,
-            );
-        if (!await _materializeMigratedFile(
-          sourcePath: localPath,
-          targetPath: targetPath,
-        )) {
-          continue;
-        }
-        if (!p.equals(p.normalize(localPath), p.normalize(targetPath))) {
-          await _database.updateFileLocalPath(file.id, targetPath);
-        }
+      final shared = references[_pathKey(source.file.path)]! > 1;
+      if (source.inCourseDirectory && !source.hasLegacyName && !shared) {
+        await _updateRegistrations(download, source.file.path);
+        continue;
       }
-    });
+
+      final copiedFile = await _copyToAvailablePath(
+        source: source.file,
+        directory: directory,
+        fileName: fileName,
+        modified: source.modified,
+      );
+      if (copiedFile == null) {
+        continue;
+      }
+      await _recordCopiedPath(download, copiedFile);
+      if (source.inCourseDirectory && source.hasLegacyName && !shared) {
+        await _tryDelete(source.file);
+      }
+    }
   }
 
-  Future<bool> _materializeMigratedFile({
-    required String sourcePath,
-    required String targetPath,
+  Map<String, String> _recordedPaths(List<_RegisteredDownload> registrations) {
+    return {
+      for (final row in registrations)
+        if (row.localPath case final path? when path.isNotEmpty)
+          _pathKey(path): p.normalize(path),
+    };
+  }
+
+  Future<_MigrationSource?> _selectMigrationSource(
+    List<_RegisteredDownload> download,
+    Directory directory,
+    String expectedFileName,
+  ) async {
+    final legacySuffixes = {
+      for (final row in download) ' [${encodeFileStorageIdentity(row.id)}]',
+      for (final row in download)
+        if (row.persistedFileId case final id? when id.isNotEmpty)
+          ' [${encodeFileStorageIdentity(id)}]',
+    };
+    _MigrationSource? selected;
+    for (final path in _recordedPaths(download).values) {
+      if (await FileSystemEntity.type(path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        continue;
+      }
+      final file = File(path);
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file) {
+        continue;
+      }
+      final baseName = p.basenameWithoutExtension(path);
+      final unnumberedBaseName = baseName.replaceFirst(
+        RegExp(r' \((?:[2-9]|[1-9]\d+)\)$'),
+        '',
+      );
+      final isExpectedName =
+          p.equals(p.basename(path), expectedFileName) ||
+          p.equals('$unnumberedBaseName${p.extension(path)}', expectedFileName);
+      final hasLegacyName =
+          !isExpectedName && legacySuffixes.any(unnumberedBaseName.endsWith);
+      final inCourseDirectory = p.equals(file.parent.path, directory.path);
+      final isReadable = inCourseDirectory && !hasLegacyName;
+      if (selected == null ||
+          stat.modified.isAfter(selected.modified) ||
+          (stat.modified == selected.modified &&
+              isReadable &&
+              (!selected.inCourseDirectory || selected.hasLegacyName))) {
+        selected = (
+          file: file,
+          modified: stat.modified,
+          inCourseDirectory: inCourseDirectory,
+          hasLegacyName: hasLegacyName,
+        );
+      }
+    }
+    return selected;
+  }
+
+  Future<File?> _copyToAvailablePath({
+    required File source,
+    required Directory directory,
+    required String fileName,
+    required DateTime modified,
   }) async {
-    final source = File(sourcePath);
-    final target = File(targetPath);
-    if (p.equals(p.normalize(source.path), p.normalize(target.path))) {
-      return target.exists();
+    if (!await _tryCreateDirectory(directory)) {
+      return null;
     }
-
-    if (await target.exists() && await target.length() > 0) {
-      return true;
-    }
-    if (!await source.exists()) {
-      return false;
-    }
-
-    await target.parent.create(recursive: true);
-    final temporaryTarget = File(
-      '${target.path}.migrating-${DateTime.now().microsecondsSinceEpoch}-$pid',
-    );
     try {
-      await source.copy(temporaryTarget.path);
-      if (await target.exists()) {
-        await target.delete();
+      final target = File(
+        await availableFilePath(directory: directory, fileName: fileName),
+      );
+      // Reserve the path before copying so an existing entry stays untouched.
+      await target.create(exclusive: true);
+      try {
+        await source.copy(target.path);
+        await target.setLastModified(modified);
+      } catch (_) {
+        await _tryDelete(target);
+        rethrow;
       }
-      await temporaryTarget.rename(target.path);
-      return true;
+      return target;
     } on FileSystemException {
-      return false;
-    } finally {
-      if (await temporaryTarget.exists()) {
-        try {
-          await temporaryTarget.delete();
-        } on FileSystemException {
-          // A later preparation pass can remove or replace this staging file.
-        }
-      }
+      return null;
     }
   }
 
@@ -476,44 +527,9 @@ class FileStorageWorkspaceService {
     return identity.isEmpty ? baseName : '$baseName [$identity]';
   }
 
-  String? _rebasePersistedPath(
-    String? currentPath, {
-    required String fromPrefix,
-    required String toPrefix,
-  }) {
-    if (currentPath == null || currentPath.isEmpty) {
-      return currentPath;
-    }
-
-    final normalizedCurrentPath = _normalizePathForComparison(currentPath);
-    final normalizedFromPrefix = _normalizePathForComparison(fromPrefix);
-    if (normalizedCurrentPath == normalizedFromPrefix) {
-      return p.normalize(toPrefix);
-    }
-
-    final prefixWithSeparator = '$normalizedFromPrefix/';
-    if (!normalizedCurrentPath.startsWith(prefixWithSeparator)) {
-      return currentPath;
-    }
-
-    final suffix = normalizedCurrentPath.substring(prefixWithSeparator.length);
-    if (suffix.isEmpty) {
-      return p.normalize(toPrefix);
-    }
-
-    final suffixSegments = suffix
-        .split('/')
-        .where((segment) => segment.isNotEmpty)
-        .toList(growable: false);
-    return p.joinAll([p.normalize(toPrefix), ...suffixSegments]);
-  }
-
-  String _normalizePathForComparison(String path) {
-    var normalized = path.replaceAll('\\', '/');
-    while (normalized.endsWith('/')) {
-      normalized = normalized.substring(0, normalized.length - 1);
-    }
-    return normalized;
+  String _pathKey(String path) {
+    final normalized = p.normalize(path);
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 
   String _sanitizePathSegment(String value) {

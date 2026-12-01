@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:learn_y/core/api/learn_api.dart';
 import 'package:learn_y/core/database/database.dart';
 import 'package:learn_y/core/files/cached_asset_repository.dart';
+import 'package:learn_y/core/files/file_models.dart';
 import 'package:learn_y/core/providers/api_client_provider.dart';
 import 'package:learn_y/core/providers/app_providers.dart';
 import 'package:learn_y/core/services/file_download_service.dart';
@@ -143,41 +144,138 @@ void main() {
       },
     );
 
-    test('stores same-title assets at distinct identity-based paths', () async {
-      final fixture = await _DownloadFixture.create();
-      addTearDown(fixture.dispose);
+    test(
+      'concurrent same-title downloads only number actual collisions',
+      () async {
+        final fixture = await _DownloadFixture.create();
+        addTearDown(fixture.dispose);
 
-      await fixture.notifier.downloadAsset(
-        assetKey: 'notification:course-a:asset-1',
-        courseId: 'course-a',
-        downloadUrl: 'https://example.test/first',
-        fileName: 'lecture.pdf',
-        fileType: 'pdf',
-      );
-      await fixture.notifier.downloadAsset(
-        assetKey: 'notification:course-a:asset-2',
-        courseId: 'course-a',
-        downloadUrl: 'https://example.test/second',
-        fileName: 'lecture.pdf',
-        fileType: 'pdf',
-      );
+        await Future.wait([
+          fixture.notifier.downloadAsset(
+            assetKey: 'notification:course-a:asset-1',
+            courseId: 'course-a',
+            downloadUrl: 'https://example.test/first',
+            fileName: 'lecture.pdf',
+            fileType: 'pdf',
+          ),
+          fixture.notifier.downloadAsset(
+            assetKey: 'notification:course-a:asset-2',
+            courseId: 'course-a',
+            downloadUrl: 'https://example.test/second',
+            fileName: 'lecture.pdf',
+            fileType: 'pdf',
+          ),
+        ]);
 
-      final first = await fixture.cachedAssets.getAsset(
-        'notification:course-a:asset-1',
-      );
-      final second = await fixture.cachedAssets.getAsset(
-        'notification:course-a:asset-2',
-      );
-      expect(first, isNotNull);
-      expect(second, isNotNull);
-      expect(first!.localPath, isNot(second!.localPath));
-      expect(await File(first.localPath).readAsString(), 'first payload');
-      expect(await File(second.localPath).readAsString(), 'second payload');
-      expect(
-        File(first.localPath).uri.pathSegments.last,
-        startsWith('lecture ['),
-      );
-    });
+        final first = await fixture.cachedAssets.getAsset(
+          'notification:course-a:asset-1',
+        );
+        final second = await fixture.cachedAssets.getAsset(
+          'notification:course-a:asset-2',
+        );
+        expect(first, isNotNull);
+        expect(second, isNotNull);
+        expect(first!.localPath, isNot(second!.localPath));
+        expect(await File(first.localPath).readAsString(), 'first payload');
+        expect(await File(second.localPath).readAsString(), 'second payload');
+        expect([
+          for (final asset in [first, second])
+            File(asset.localPath).uri.pathSegments.last,
+        ], unorderedEquals(['lecture.pdf', 'lecture (2).pdf']));
+      },
+    );
+
+    test(
+      'advances identical versions and retains different same-size versions',
+      () async {
+        final fixture = await _DownloadFixture.create();
+        addTearDown(fixture.dispose);
+        Future<FileDetailItem> setRemote(String timestamp, String route) async {
+          await fixture.database.upsertFile(
+            CourseFilesCompanion.insert(
+              id: 'course-file',
+              courseId: 'course-a',
+              fileId: 'remote-file',
+              title: 'lecture.pdf',
+              uploadTime: timestamp,
+              downloadUrl: 'https://example.test/$route',
+              previewUrl: '',
+            ),
+          );
+          final file = (await fixture.database.getFileById('course-file'))!;
+          return FileDetailItem.fromCourseFile(file, courseName: '高等数学');
+        }
+
+        final first = await setRemote('2026-11-21 15:00:00', 'first');
+        await fixture.notifier.downloadFile(
+          fileId: first.cacheKey,
+          courseId: first.courseId,
+          downloadUrl: first.downloadUrl,
+          fileName: first.title,
+          fileType: 'pdf',
+        );
+        final initial = fixture.notifier.getFileState(first.cacheKey);
+        final local = File(initial.localPath!);
+        final modified = await local.lastModified();
+        final legacy = File('${local.parent.path}/lecture.legacy.pdf');
+        expect(initial.localVersionTime, first.uploadTime);
+
+        final identical = await setRemote('2026-11-22 15:00:00', 'first');
+        expect(identical.localVersionTime, first.uploadTime);
+        expect(
+          await fixture.notifier.updateCourseFile(identical),
+          FileUpdateResult.unchanged,
+        );
+        expect(await local.lastModified(), modified);
+        expect(await legacy.exists(), isFalse);
+        expect(
+          (await fixture.database.getFileById(
+            first.cacheKey,
+          ))?.localVersionTime,
+          identical.uploadTime,
+        );
+        expect(
+          fixture.notifier.getFileState(first.cacheKey).contentRevision,
+          initial.contentRevision,
+        );
+
+        final changed = await setRemote(
+          '2026-11-23 15:00:00',
+          'same-size-replacement',
+        );
+        expect(
+          await fixture.notifier.updateCourseFile(changed),
+          FileUpdateResult.replaced,
+        );
+        expect(await local.readAsString(), 'other payload');
+        expect(await legacy.readAsString(), 'first payload');
+        expect(await local.length(), await legacy.length());
+        expect(
+          (await fixture.database.getFileById(
+            first.cacheKey,
+          ))?.localVersionTime,
+          changed.uploadTime,
+        );
+        expect(
+          fixture.notifier.getFileState(first.cacheKey).contentRevision,
+          isNot(initial.contentRevision),
+        );
+
+        final invalid = await setRemote('2026-11-24 15:00:00', 'empty');
+        await expectLater(
+          fixture.notifier.updateCourseFile(invalid),
+          throwsStateError,
+        );
+        expect(await local.readAsString(), 'other payload');
+        expect(await legacy.readAsString(), 'first payload');
+        expect(
+          (await fixture.database.getFileById(
+            first.cacheKey,
+          ))?.localVersionTime,
+          changed.uploadTime,
+        );
+      },
+    );
 
     test('failed replacement preserves an existing valid download', () async {
       final fixture = await _DownloadFixture.create(
@@ -315,6 +413,10 @@ class _DownloadAdapter implements HttpClientAdapter {
         ? 'first payload'
         : options.path.endsWith('/second')
         ? 'second payload'
+        : options.path.endsWith('/same-size-replacement')
+        ? 'other payload'
+        : options.path.endsWith('/empty')
+        ? ''
         : 'replacement payload';
     return ResponseBody.fromBytes(
       Uint8List.fromList(payload.codeUnits),

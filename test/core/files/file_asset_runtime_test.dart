@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learn_y/core/database/database.dart' as db;
 import 'package:learn_y/core/files/file_asset_runtime.dart';
@@ -76,7 +77,114 @@ void main() {
 
       expect(runtime.isDownloaded, isTrue);
       expect(runtime.localPath, '/disk/attachment.pdf');
+      expect(runtime.hasUpdate, isFalse);
     });
+
+    test('requires a downloaded copy and a strictly newer upload time', () {
+      const localTime = '2026-03-21T10:00:00Z';
+      final outcomes = {
+        '2026-03-21T10:00:01Z': true,
+        '2026-03-21T18:00:00+08:00': false,
+        '2026-03-21T09:59:59Z': false,
+        'unknown': false,
+        '': false,
+      };
+      for (final MapEntry(key: uploadTime, value: hasUpdate)
+          in outcomes.entries) {
+        final file = _courseFile(
+          localDownloadState: 'downloaded',
+          localFilePath: '/disk/a.pdf',
+          localVersionTime: localTime,
+          uploadTime: uploadTime,
+        );
+        final detail = FileDetailItem.fromCourseFile(
+          file,
+          courseName: 'Course',
+        );
+        expect(resolver.resolveCourseFile(file, const {}).hasUpdate, hasUpdate);
+        expect(
+          resolver.resolveDetailItem(detail, const {}).hasUpdate,
+          hasUpdate,
+        );
+      }
+      final unavailable = _courseFile(localVersionTime: localTime);
+      expect(
+        resolver.resolveCourseFile(unavailable, const {}).hasUpdate,
+        isFalse,
+      );
+    });
+
+    test(
+      'exposes the old course file during a replacement and after failure',
+      () {
+        final file = _courseFile(
+          localDownloadState: 'downloaded',
+          localFilePath: '/disk/old.pdf',
+          localVersionTime: '2026-03-20 12:00:00',
+        );
+        final updating = resolver.resolveCourseFile(file, const {
+          'file-1': FileDownloadState(
+            fileId: 'file-1',
+            status: DownloadStatus.downloading,
+            progress: 0.5,
+            isUpdating: true,
+            contentRevision: 1,
+          ),
+        });
+        expect(updating.isUpdating, isTrue);
+        expect(updating.hasUpdate, isTrue);
+        expect(updating.localPath, '/disk/old.pdf');
+        expect(updating.progress, 0.5);
+        expect(updating.contentRevision, 1);
+
+        final failed = resolver.resolveCourseFile(file, const {
+          'file-1': FileDownloadState(
+            fileId: 'file-1',
+            status: DownloadStatus.downloaded,
+            errorMessage: 'download failed',
+            contentRevision: 1,
+          ),
+        });
+        expect(failed.isDownloaded, isTrue);
+        expect(failed.isUpdating, isFalse);
+        expect(failed.hasUpdate, isTrue);
+        expect(failed.localPath, '/disk/old.pdf');
+        expect(failed.errorMessage, 'download failed');
+        expect(failed.contentRevision, 1);
+      },
+    );
+
+    test(
+      'uses the published version before the database stream catches up',
+      () {
+        final stale = _courseFile(
+          localDownloadState: 'downloaded',
+          localFilePath: '/disk/old.pdf',
+          localVersionTime: '2026-03-20 12:00:00',
+        );
+        final moved = stale.copyWith(
+        localFilePath: const Value('/moved/new.pdf'),
+        localVersionTime: Value(stale.uploadTime),
+        );
+        final tracked = {
+          'file-1': FileDownloadState(
+            fileId: 'file-1',
+            status: DownloadStatus.downloaded,
+            localPath: '/disk/new.pdf',
+            localVersionTime: stale.uploadTime,
+            contentRevision: 2,
+          ),
+        };
+        final published = resolver.resolveCourseFile(stale, tracked);
+        expect(published.hasUpdate, isFalse);
+        expect(published.localPath, '/disk/new.pdf');
+        expect(published.contentRevision, 2);
+        final relocated = resolver.resolveCourseFile(moved, tracked);
+        expect(relocated.hasUpdate, isFalse);
+        expect(relocated.localPath, '/moved/new.pdf');
+        expect(relocated.contentRevision, 2);
+      },
+    );
   });
 
   group('FilePreviewRegistry', () {
@@ -162,6 +270,8 @@ void main() {
 db.CourseFile _courseFile({
   String localDownloadState = 'none',
   String? localFilePath,
+  String? localVersionTime,
+  String uploadTime = '2026-03-21T12:00:00.000',
 }) {
   return db.CourseFile(
     id: 'file-1',
@@ -171,7 +281,7 @@ db.CourseFile _courseFile({
     description: '',
     rawSize: 1024,
     size: '1 KB',
-    uploadTime: '2026-03-21T12:00:00.000',
+    uploadTime: uploadTime,
     fileType: 'pdf',
     downloadUrl: 'https://example.com/file',
     previewUrl: 'https://example.com/preview',
@@ -181,5 +291,6 @@ db.CourseFile _courseFile({
     downloadCount: 0,
     localDownloadState: localDownloadState,
     localFilePath: localFilePath,
+    localVersionTime: localVersionTime,
   );
 }

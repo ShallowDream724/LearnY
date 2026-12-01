@@ -11,6 +11,7 @@ import '../../../core/services/file_download_service.dart';
 import '../providers/file_bookmark_providers.dart';
 import 'file_action_menu.dart';
 import 'file_type_mark.dart';
+import 'file_update_feedback.dart';
 
 class FileCard extends ConsumerWidget {
   const FileCard({
@@ -48,6 +49,8 @@ class FileCard extends ConsumerWidget {
         ref.watch(fileBookmarkStateProvider(item.cacheKey)).valueOrNull ??
         isFavorite;
     final isDownloaded = forceDownloaded || runtime.isDownloaded;
+    final isUpdating = runtime.isUpdating;
+    final showUpdate = runtime.hasUpdate || isUpdating;
     final time = _formatTimeAgo(item.uploadTime);
 
     Future<void> openMenu(Offset anchor) => showFileActionMenu(
@@ -159,14 +162,58 @@ class FileCard extends ConsumerWidget {
                                 color: c.tertiary,
                               ),
                             ),
-                          if (isDownloaded)
+                          if (showUpdate)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: ochre.accent.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      child: Text(
+                                        isUpdating ? '更新中' : '待更新',
+                                        style: AppTypography.labelSmall
+                                            .copyWith(color: ochre.accent),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: '更新文件',
+                                  iconSize: 20,
+                                  onPressed: isUpdating
+                                      ? null
+                                      : () => ref.read(
+                                          fileUpdateWithFeedbackProvider,
+                                        )(context, item),
+                                  icon: isUpdating
+                                      ? const SizedBox.square(
+                                          dimension: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded),
+                                ),
+                              ],
+                            )
+                          else if (isDownloaded && !runtime.isDownloading)
                             Text(
                               '已下载',
                               style: AppTypography.labelSmall.copyWith(
                                 color: jade.accent,
                               ),
                             ),
-                          if (runtime.isDownloading)
+                          if (runtime.isDownloading && !isUpdating)
                             Text(
                               '下载中 ${(runtime.progress * 100).toInt()}%',
                               style: AppTypography.labelSmall.copyWith(
@@ -175,7 +222,7 @@ class FileCard extends ConsumerWidget {
                             ),
                         ],
                       ),
-                      if (runtime.isDownloading) ...[
+                      if (runtime.isDownloading && !isUpdating) ...[
                         const SizedBox(height: 8),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(2),

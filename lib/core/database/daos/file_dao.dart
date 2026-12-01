@@ -21,11 +21,15 @@ extension FileDao on AppDatabase {
   Future<void> updateFileDownloadState(
     String id,
     String state,
-    String? localPath,
-  ) => (update(courseFiles)..where((t) => t.id.equals(id))).write(
+    String? localPath, {
+    String? localVersionTime,
+  }) => (update(courseFiles)..where((t) => t.id.equals(id))).write(
     CourseFilesCompanion(
       localDownloadState: Value(state),
       localFilePath: Value(localPath),
+      localVersionTime: Value(
+        state == 'downloaded' && localPath != null ? localVersionTime : null,
+      ),
     ),
   );
 

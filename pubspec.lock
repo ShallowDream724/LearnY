@@ -258,7 +258,7 @@ packages:
     source: hosted
     version: "0.3.5+2"
   crypto:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: crypto
       sha256: c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf
@@ -876,12 +876,11 @@ packages:
     source: path
     version: "2.2.24"
   pdfrx_engine:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: pdfrx_engine
-      sha256: a8914433d1f6188b903c53d36b9d7dc908bfa89131591a9db22f1a22470d3a48
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/pdfrx_engine"
+      relative: true
+    source: path
     version: "0.3.9"
   petitparser:
     dependency: transitive

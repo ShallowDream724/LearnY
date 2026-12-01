@@ -12,6 +12,7 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   exclude:
     - third_party/pdfrx/**
+    - third_party/pdfrx_engine/**
 
 linter:
   # The lint rules applied to this project can be customized in the

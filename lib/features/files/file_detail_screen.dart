@@ -1,8 +1,7 @@
 // File detail screen — preview + info panel for a course file or attachment.
 //
-// The page contract stays stable: auto-download on entry, the same action bar,
-// and an optional info panel. The preview implementation is now delegated to the
-// preview subsystem so richer formats can be added without growing this screen.
+// Opening a file uses the available local copy or downloads a missing one.
+// Updates are triggered separately.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,6 +22,7 @@ import 'providers/file_bookmark_providers.dart';
 import 'providers/file_queries.dart';
 import 'widgets/file_preview_view.dart';
 import 'widgets/file_type_mark.dart';
+import 'widgets/file_update_feedback.dart';
 
 class FileDetailScreen extends ConsumerStatefulWidget {
   const FileDetailScreen({super.key, required this.routeData});
@@ -64,6 +64,10 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
     } catch (_) {
       if (mounted) setState(() => _downloadRequestError = '文件下载无法启动');
     }
+  }
+
+  Future<void> _updateFile(FileDetailItem file) {
+    return ref.read(fileUpdateWithFeedbackProvider)(context, file);
   }
 
   Future<void> _changeReadState(
@@ -133,10 +137,12 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
         previous,
         next,
       ) {
-        final previousStatus = previous?[file.cacheKey]?.status;
-        final currentStatus = next[file.cacheKey]?.status;
-        if (previousStatus != DownloadStatus.downloaded &&
-            currentStatus == DownloadStatus.downloaded &&
+        final prior = previous?[file.cacheKey];
+        final current = next[file.cacheKey];
+        if (prior?.status != DownloadStatus.downloaded &&
+            prior?.isUpdating != true &&
+            current?.status == DownloadStatus.downloaded &&
+            current?.errorMessage == null &&
             file.isNew) {
           _changeReadState(file, isRead: true, announce: false);
         }
@@ -213,6 +219,33 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
     final isReady = fs.isDownloaded;
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final showingInfo = _showInfo || !_canPreview(file);
+    final menuItems = <PopupMenuEntry<_FileAction>>[
+      if (!fs.hasUpdate && !fs.isDownloading)
+        const PopupMenuItem<_FileAction>(
+          value: _FileAction.redownload,
+          child: Text('重新下载'),
+        ),
+      if (isReady && !wide && !showingInfo) ...[
+        const PopupMenuItem<_FileAction>(
+          value: _FileAction.share,
+          child: Text('分享'),
+        ),
+        const PopupMenuItem<_FileAction>(
+          value: _FileAction.openExternal,
+          child: Text('外部打开'),
+        ),
+      ],
+      if (isReady && !wide && supportsRevealInFileManager)
+        const PopupMenuItem<_FileAction>(
+          value: _FileAction.openContainingFolder,
+          child: Text('在文件夹中打开'),
+        ),
+      if (!wide && _canPreview(file) && isReady)
+        PopupMenuItem<_FileAction>(
+          value: _FileAction.toggleInfo,
+          child: Text(_showInfo ? '返回预览' : '查看信息'),
+        ),
+    ];
     return [
       if (wide) ...[
         IconButton(
@@ -264,68 +297,35 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
             ? null
             : () => _changeFavorite(file, isFavorite),
       ),
-      PopupMenuButton<_FileAction>(
-        tooltip: '更多文件操作',
-        icon: const Icon(Icons.more_horiz_rounded, size: 22),
-        onSelected: (action) async {
-          switch (action) {
-            case _FileAction.redownload:
-              await _startDownload(file);
-              break;
-            case _FileAction.share:
-              await _shareFile(file);
-              break;
-            case _FileAction.openExternal:
-              await _openExternal(file);
-              break;
-            case _FileAction.openContainingFolder:
-              await _openContainingFolder(file);
-              break;
-            case _FileAction.toggleInfo:
-              setState(() => _showInfo = !_showInfo);
-              break;
-          }
-        },
-        itemBuilder: (context) {
-          final items = <PopupMenuEntry<_FileAction>>[
-            const PopupMenuItem<_FileAction>(
-              value: _FileAction.redownload,
-              child: Text('重新下载'),
-            ),
-          ];
-          if (isReady && !wide && !showingInfo) {
-            items.add(
-              const PopupMenuItem<_FileAction>(
-                value: _FileAction.share,
-                child: Text('分享'),
-              ),
-            );
-            items.add(
-              const PopupMenuItem<_FileAction>(
-                value: _FileAction.openExternal,
-                child: Text('外部打开'),
-              ),
-            );
-          }
-          if (isReady && !wide && supportsRevealInFileManager) {
-            items.add(
-              const PopupMenuItem<_FileAction>(
-                value: _FileAction.openContainingFolder,
-                child: Text('在文件夹中打开'),
-              ),
-            );
-          }
-          if (!wide && _canPreview(file) && isReady) {
-            items.add(
-              PopupMenuItem<_FileAction>(
-                value: _FileAction.toggleInfo,
-                child: Text(_showInfo ? '返回预览' : '查看信息'),
-              ),
-            );
-          }
-          return items;
-        },
-      ),
+      if (menuItems.isNotEmpty)
+        PopupMenuButton<_FileAction>(
+          tooltip: '更多文件操作',
+          icon: const Icon(Icons.more_horiz_rounded, size: 22),
+          onSelected: (action) async {
+            switch (action) {
+              case _FileAction.redownload:
+                if (file.persistedFileId != null && isReady) {
+                  await _updateFile(file);
+                } else {
+                  await _startDownload(file);
+                }
+                break;
+              case _FileAction.share:
+                await _shareFile(file);
+                break;
+              case _FileAction.openExternal:
+                await _openExternal(file);
+                break;
+              case _FileAction.openContainingFolder:
+                await _openContainingFolder(file);
+                break;
+              case _FileAction.toggleInfo:
+                setState(() => _showInfo = !_showInfo);
+                break;
+            }
+          },
+          itemBuilder: (_) => menuItems,
+        ),
     ];
   }
 
@@ -335,7 +335,10 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
         // A path (or 100% transfer progress) does not mean publication has
         // finished. Mount a fresh reader only after the downloaded transition,
         // including replacement downloads at the same path.
-        return _DownloadingView(progress: fs.progress);
+        return _DownloadingView(
+          progress: fs.progress,
+          isUpdating: fs.isUpdating,
+        );
       case DownloadStatus.none:
         if (_downloadRequestError != null) {
           return _ErrorView(
@@ -350,19 +353,30 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
           onRetry: () => _startDownload(file),
         );
       case DownloadStatus.downloaded:
-        if (!_showInfo && _canPreview(file) && fs.localPath != null) {
-          return FilePreviewView(
-            item: file,
-            localPath: fs.localPath!,
-            onOpenExternal: () => _openExternal(file),
-          );
-        }
-        return _FileInfoPanel(
-          file: file,
-          courseName: widget.routeData.courseName,
-          isDownloaded: MediaQuery.sizeOf(context).width < 840,
-          onOpen: () => _openExternal(file),
-          onShare: () => _shareFile(file),
+        final path = fs.localPath;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (fs.hasUpdate)
+              _FileUpdateNotice(onUpdate: () => _updateFile(file)),
+            Expanded(
+              child: !_showInfo && _canPreview(file) && path != null
+                  ? FilePreviewView(
+                      key: ValueKey((file.cacheKey, fs.contentRevision)),
+                      item: file,
+                      localPath: path,
+                      contentRevision: fs.contentRevision,
+                      onOpenExternal: () => _openExternal(file),
+                    )
+                  : _FileInfoPanel(
+                      file: file,
+                      courseName: widget.routeData.courseName,
+                      isDownloaded: MediaQuery.sizeOf(context).width < 840,
+                      onOpen: () => _openExternal(file),
+                      onShare: () => _shareFile(file),
+                    ),
+            ),
+          ],
         );
     }
   }
@@ -402,14 +416,59 @@ enum _FileAction {
   toggleInfo,
 }
 
-class _DownloadingView extends StatelessWidget {
-  const _DownloadingView({required this.progress});
+class _FileUpdateNotice extends StatelessWidget {
+  const _FileUpdateNotice({required this.onUpdate});
 
-  final double progress;
+  final VoidCallback onUpdate;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: pageGutter(context, maxWidth: 720),
+            vertical: 6,
+          ),
+          child: OverflowBar(
+            spacing: 16,
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowSpacing: 3,
+            children: [
+              Text(
+                '网络学堂上的文件有更新',
+                style: TextStyle(color: c.text, fontSize: 14),
+              ),
+              FilledButton.tonal(onPressed: onUpdate, child: const Text('更新')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DownloadingView extends StatelessWidget {
+  const _DownloadingView({required this.progress, this.isUpdating = false});
+
+  final double progress;
+  final bool isUpdating;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final progressLabel = switch (progress) {
+      >= 1 when isUpdating => '正在核对文件',
+      > 0 => '${(progress * 100).toInt()}%',
+      _ => '等待文件响应',
+    };
 
     return Center(
       child: Column(
@@ -424,10 +483,13 @@ class _DownloadingView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Text('正在下载...', style: TextStyle(color: c.text, fontSize: 15)),
+          Text(
+            isUpdating ? '正在更新...' : '正在下载...',
+            style: TextStyle(color: c.text, fontSize: 15),
+          ),
           const SizedBox(height: 4),
           Text(
-            progress > 0 ? '${(progress * 100).toInt()}%' : '等待文件响应',
+            progressLabel,
             style: TextStyle(
               color: c.subtitle,
               fontSize: 13,

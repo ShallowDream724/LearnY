@@ -25,11 +25,13 @@ class FilePreviewView extends ConsumerStatefulWidget {
     required this.item,
     required this.localPath,
     required this.onOpenExternal,
+    this.contentRevision,
   });
 
   final FileDetailItem item;
   final String localPath;
   final VoidCallback onOpenExternal;
+  final int? contentRevision;
 
   @override
   ConsumerState<FilePreviewView> createState() => _FilePreviewViewState();
@@ -79,10 +81,12 @@ class _FilePreviewViewState extends ConsumerState<FilePreviewView> {
         return switch (preview) {
           PdfPreparedFilePreview() => PdfPreviewSurface(
             filePath: preview.filePath,
+            contentRevision: widget.contentRevision,
             onOpenExternal: widget.onOpenExternal,
           ),
           ImagePreparedFilePreview() => _ImagePreview(
             filePath: preview.filePath,
+            contentRevision: widget.contentRevision,
           ),
           TextPreparedFilePreview() => _TextPreview(
             content: preview.content,
@@ -1082,20 +1086,25 @@ class _ArchiveBreadcrumb {
 }
 
 class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.filePath});
+  const _ImagePreview({required this.filePath, this.contentRevision});
 
   final String filePath;
+  final int? contentRevision;
 
   @override
   Widget build(BuildContext context) {
+    final file = File(filePath);
+    final revision = contentRevision;
     return SaveableImage(
       onSave: () => ImageGalleryService.saveFile(filePath),
       child: InteractiveViewer(
         minScale: 0.6,
         maxScale: 5,
         child: Center(
-          child: Image.file(
-            File(filePath),
+          child: Image(
+            image: revision == null
+                ? FileImage(file)
+                : _RevisionedFileImage(file, revision),
             fit: BoxFit.contain,
             errorBuilder: (context, error, stackTrace) => const Icon(
               Icons.broken_image_rounded,
@@ -1107,6 +1116,22 @@ class _ImagePreview extends StatelessWidget {
       ),
     );
   }
+}
+
+// FileImage normally keys decoded bytes by path, including after remounting.
+class _RevisionedFileImage extends FileImage {
+  const _RevisionedFileImage(super.file, this.revision);
+
+  final int revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RevisionedFileImage &&
+      other.file.path == file.path &&
+      other.revision == revision;
+
+  @override
+  int get hashCode => Object.hash(file.path, revision);
 }
 
 class _TextPreview extends StatelessWidget {

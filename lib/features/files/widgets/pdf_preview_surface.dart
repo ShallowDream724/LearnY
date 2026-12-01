@@ -16,10 +16,12 @@ class PdfPreviewSurface extends StatefulWidget {
     super.key,
     required this.filePath,
     required this.onOpenExternal,
+    this.contentRevision,
   });
 
   final String filePath;
   final VoidCallback onOpenExternal;
+  final int? contentRevision;
 
   @override
   State<PdfPreviewSurface> createState() => _PdfPreviewSurfaceState();
@@ -477,8 +479,13 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
 
     return Stack(
       children: [
-        PdfViewer.file(
-          widget.filePath,
+        PdfViewer(
+          PdfDocumentRefFile(
+            widget.filePath,
+            key: widget.contentRevision == null
+                ? null
+                : PdfDocumentRefKey(widget.filePath, [widget.contentRevision]),
+          ),
           controller: _controller,
           params: PdfViewerParams(
             maxImageBytesCachedOnMemory: 32 * 1024 * 1024,

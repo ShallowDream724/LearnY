@@ -27,8 +27,9 @@ abstract class FileRepository {
   Future<void> updateDownloadState(
     String fileId,
     String state,
-    String? localPath,
-  );
+    String? localPath, {
+    String? localVersionTime,
+  });
   Future<void> saveRemoteFiles({
     required String courseId,
     required List<api.CourseFile> files,
@@ -126,8 +127,14 @@ class DriftFileRepository implements FileRepository {
   Future<void> updateDownloadState(
     String fileId,
     String state,
-    String? localPath,
-  ) => _database.updateFileDownloadState(fileId, state, localPath);
+    String? localPath, {
+    String? localVersionTime,
+  }) => _database.updateFileDownloadState(
+    fileId,
+    state,
+    localPath,
+    localVersionTime: localVersionTime,
+  );
 
   @override
   Future<void> saveRemoteFiles({

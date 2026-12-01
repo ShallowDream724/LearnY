@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learn_y/core/database/database.dart';
 import 'package:learn_y/core/services/file_storage_workspace_service.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   group('FileStorageWorkspaceService', () {
@@ -125,7 +126,7 @@ void main() {
         expect(await legacyRoot.exists(), isFalse);
 
         final migratedFile = File(
-          '${root.path}${Platform.pathSeparator}软件工程 [course-1]${Platform.pathSeparator}notes [file-1].pdf',
+          '${root.path}${Platform.pathSeparator}软件工程 [course-1]${Platform.pathSeparator}notes.pdf',
         );
         expect(await migratedFile.exists(), isTrue);
 
@@ -207,7 +208,7 @@ void main() {
           '${root.path}${Platform.pathSeparator}土力学 [2025-2026-2151368409]',
         );
         final renamedFile = File(
-          '${renamedCourseDir.path}${Platform.pathSeparator}week1 [file-1].pdf',
+          '${renamedCourseDir.path}${Platform.pathSeparator}week1.pdf',
         );
 
         expect(await renamedCourseDir.exists(), isTrue);
@@ -299,7 +300,7 @@ void main() {
 
         final root = await service.ensureFilesRootDirectory();
         final migratedFile = File(
-          '${root.path}${Platform.pathSeparator}土力学 [2025-2026-2151368409]${Platform.pathSeparator}notes [file-1].pdf',
+          '${root.path}${Platform.pathSeparator}土力学 [2025-2026-2151368409]${Platform.pathSeparator}notes.pdf',
         );
 
         expect(await migratedFile.exists(), isTrue);
@@ -430,7 +431,7 @@ void main() {
         );
 
         final migratedFile = File(
-          '${targetDir.path}${Platform.pathSeparator}report [file-1].pdf',
+          '${targetDir.path}${Platform.pathSeparator}report.pdf',
         );
 
         expect(targetDir.path, isNot(legacyNamedDir.path));
@@ -489,7 +490,7 @@ void main() {
         );
         await primaryCourseDir.create(recursive: true);
         final primaryFile = File(
-          '${primaryCourseDir.path}${Platform.pathSeparator}fresh.pdf',
+          '${primaryCourseDir.path}${Platform.pathSeparator}legacy.pdf',
         );
         await primaryFile.writeAsString('fresh');
 
@@ -514,15 +515,140 @@ void main() {
 
         final root = await service.ensureFilesRootDirectory();
         final migratedLegacyFile = File(
-          '${root.path}${Platform.pathSeparator}土力学 [course-1]${Platform.pathSeparator}legacy [file-1].pdf',
+          '${root.path}${Platform.pathSeparator}土力学 [course-1]${Platform.pathSeparator}legacy (2).pdf',
         );
 
-        expect(await migratedLegacyFile.exists(), isTrue);
-        expect(await primaryFile.exists(), isTrue);
+        expect(await migratedLegacyFile.readAsString(), 'legacy');
+        expect(await primaryFile.readAsString(), 'fresh');
         expect(await legacyRoot.exists(), isFalse);
         expect(
           (await db.getFileById('file-1'))?.localFilePath,
           migratedLegacyFile.path,
+        );
+      },
+    );
+
+    test('finds an unused path and reuses a registered file', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final directory = await Directory.systemTemp.createTemp('learny-path-');
+      addTearDown(() => directory.delete(recursive: true));
+      final service = FileStorageWorkspaceService(database: db);
+      final basePath = p.join(directory.path, 'notes.pdf');
+      final secondPath = p.join(directory.path, 'notes (2).pdf');
+
+      expect(
+        await service.availableFilePath(
+          directory: directory,
+          fileName: 'notes.pdf',
+        ),
+        basePath,
+      );
+      await Directory(basePath).create();
+      await File(secondPath).writeAsString('registered');
+      expect(
+        await service.availableFilePath(
+          directory: directory,
+          fileName: 'notes.pdf',
+          ownedPath: basePath,
+        ),
+        p.join(directory.path, 'notes (3).pdf'),
+      );
+      expect(
+        await service.availableFilePath(
+          directory: directory,
+          fileName: 'notes.pdf',
+          ownedPath: Platform.isWindows ? secondPath.toUpperCase() : secondPath,
+        ),
+        secondPath,
+      );
+    });
+
+    test(
+      'migrates linked legacy rows once and preserves a same-name file',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final documents = await Directory.systemTemp.createTemp(
+          'learny-filenames-',
+        );
+        addTearDown(() => documents.delete(recursive: true));
+        FileStorageWorkspaceService service() => FileStorageWorkspaceService(
+          database: db,
+          getDocumentsDirectory: () async => documents,
+        );
+        await db.upsertCourse(
+          CoursesCompanion.insert(
+            id: 'course-1',
+            name: '土力学',
+            chineseName: '土力学',
+            courseType: 'student',
+            semesterId: '2026-spring',
+          ),
+        );
+        final courseDirectory = Directory(
+          p.join(documents.path, 'LearnY Files', '土力学 [course-1]'),
+        );
+        await courseDirectory.create(recursive: true);
+        final legacy = await File(
+          p.join(courseDirectory.path, '讲义 [cache%3Afile-1].pdf'),
+        ).writeAsString('downloaded');
+        final modified = DateTime(2026, 1, 2, 3, 4, 5);
+        await legacy.setLastModified(modified);
+        final userFile = await File(
+          p.join(courseDirectory.path, '讲义.pdf'),
+        ).writeAsString('user file');
+        await db.upsertFile(
+          CourseFilesCompanion.insert(
+            id: 'file-1',
+            courseId: 'course-1',
+            fileId: 'remote-1',
+            title: '讲义.pdf',
+            uploadTime: '2026-04-12 10:00:00',
+            downloadUrl: 'https://example.com/notes.pdf',
+            previewUrl: 'https://example.com/notes.pdf/preview',
+            localDownloadState: const Value('downloaded'),
+            localFilePath: Value(legacy.path),
+          ),
+        );
+        await db.upsertCachedAsset(
+          CachedAssetsCompanion.insert(
+            assetKey: 'cache:file-1',
+            courseId: 'course-1',
+            title: '讲义.pdf',
+            localPath: legacy.path,
+            persistedFileId: const Value('file-1'),
+            updatedAt: '2026-04-12T10:00:00.000',
+          ),
+        );
+
+        await service().prepare();
+
+        final migratedFile = File(p.join(courseDirectory.path, '讲义 (2).pdf'));
+        expect(await migratedFile.readAsString(), 'downloaded');
+        expect(await migratedFile.lastModified(), modified);
+        expect(await userFile.readAsString(), 'user file');
+        expect(await legacy.exists(), isFalse);
+        expect(
+          (await db.getFileById('file-1'))?.localFilePath,
+          migratedFile.path,
+        );
+        expect(
+          (await db.getCachedAsset('cache:file-1'))?.localPath,
+          migratedFile.path,
+        );
+
+        await userFile.delete();
+        await service().prepare();
+
+        expect(await userFile.exists(), isFalse);
+        expect(
+          (await db.getFileById('file-1'))?.localFilePath,
+          migratedFile.path,
+        );
+        expect(
+          (await db.getCachedAsset('cache:file-1'))?.localPath,
+          migratedFile.path,
         );
       },
     );
