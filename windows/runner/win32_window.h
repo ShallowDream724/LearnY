@@ -12,6 +12,8 @@
 // rendering and input handling
 class Win32Window {
  public:
+  static constexpr wchar_t kClassName[] = L"ShallowDream724.LearnY.MainWindow";
+
   struct Point {
     unsigned int x;
     unsigned int y;

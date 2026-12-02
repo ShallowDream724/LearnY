@@ -28,6 +28,8 @@ Windows 原生开发不需要 Android 模拟器。`flutter run -d windows` 支�
 
 示例 debug 可执行文件在 `build/windows/x64/runner/Debug/learn_y.exe`；正式 release 在 `build/windows/x64/runner/Release/learn_y.exe`。必须保留同目录 DLL 和 `data/`，不能只复制 EXE。入口和编译参数会覆盖同一构建配置的上一次输出。
 
+同一 Windows 登录会话只运行一个 LearnY 实例，正式版和示例版共用此规则。重复启动会唤回已有窗口，包括从最小化恢复。Windows 保留当前前台焦点时，LearnY 会在任务栏闪烁提示。实例检查发生在 Flutter 和插件初始化之前。
+
 脚本只在当前命令进程内整理 PATH 和 PATHEXT，确保 MSBuild 内部能找到 `where.exe`、Git 和 Flutter，执行结束恢复原环境。它不修改系统环境变量。本机曾因继承的异常 PATH 导致嵌套 Flutter 报 `Unable to find git in your PATH`。
 
 ## 自动检查

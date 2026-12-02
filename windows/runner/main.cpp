@@ -3,11 +3,46 @@
 #include <shobjidl_core.h>
 #include <windows.h>
 
+#include <cstdlib>
+#include <memory>
+
 #include "flutter_window.h"
 #include "utils.h"
 
+namespace {
+
+constexpr wchar_t kInstanceMutexName[] = L"Local\\ShallowDream724.LearnY";
+
+void ActivateExistingWindow() {
+  const HWND window = ::FindWindowW(Win32Window::kClassName, nullptr);
+  if (!window || !::IsWindowVisible(window)) {
+    return;  // The first instance will show its window when Flutter is ready.
+  }
+
+  if (::IsIconic(window)) {
+    ::ShowWindowAsync(window, SW_RESTORE);
+  }
+  if (!::SetForegroundWindow(window)) {
+    FLASHWINFO flash = {sizeof(FLASHWINFO), window, FLASHW_TRAY, 3, 0};
+    ::FlashWindowEx(&flash);
+  }
+}
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  const HANDLE instance_handle =
+      ::CreateMutexW(nullptr, FALSE, kInstanceMutexName);
+  const DWORD instance_status = ::GetLastError();
+  // Keep the named object alive until the window and Flutter engine shut down.
+  const std::unique_ptr<void, decltype(&::CloseHandle)> instance_mutex(
+      instance_handle, &::CloseHandle);
+  if (!instance_mutex || instance_status == ERROR_ALREADY_EXISTS) {
+    ActivateExistingWindow();
+    return instance_mutex ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
