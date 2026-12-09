@@ -742,6 +742,28 @@ void main() {
     },
   );
 
+  test('campus absolute HTTP redirect stays on the HTTPS registrar', () async {
+    final dio = Dio();
+    addTearDown(() => dio.close());
+    final paths = <String>[];
+    dio.httpClientAdapter = _Adapter((options, _) {
+      final uri = options.uri;
+      expect(uri.origin, 'https://zhjw.cic.tsinghua.edu.cn');
+      paths.add(uri.path);
+      if (uri.path == '/j_acegi_login.do') {
+        return _redirect('http://zhjw.cic.tsinghua.edu.cn:80/index.do');
+      }
+      if (uri.path == '/index.do') return _response('authorized');
+      return _response('$jsonpExtractorName([])');
+    });
+    final api = RegistrarCalendarApi(
+      dio: dio,
+      fetchTicket: () async => 'ticket',
+    );
+    expect(await api.getCalendar('20270104', '20270117'), isEmpty);
+    expect(paths, ['/j_acegi_login.do', '/index.do', '/jxmh_out.do']);
+  });
+
   test('untrusted redirect never receives a request', () async {
     final dio = Dio();
     addTearDown(() => dio.close());

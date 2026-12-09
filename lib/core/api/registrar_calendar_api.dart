@@ -164,7 +164,10 @@ class RegistrarCalendarApi {
     };
     for (var hop = 0; hop < 10; hop++) {
       // The campus gateway may authenticate via OAuth before entering registrar.
-      if (!allowedHosts.contains(uri.host) || uri.scheme != 'https') {
+      if (!allowedHosts.contains(uri.host) ||
+          uri.scheme != 'https' ||
+          uri.port != 443 ||
+          uri.userInfo.isNotEmpty) {
         throw const RegistrarException(RegistrarFailure.authorization);
       }
       // A browser has a separate cookie store. Re-enter the service login so
@@ -218,7 +221,16 @@ class RegistrarCalendarApi {
         if (location == null) {
           throw const RegistrarException(RegistrarFailure.invalidCalendar);
         }
-        final next = uri.resolve(location);
+        var next = uri.resolve(location);
+        // On campus the registrar emits absolute HTTP locations for its own
+        // pages. Request the same resource through its existing HTTPS origin.
+        if (uri.host == registrarHost &&
+            next.scheme == 'http' &&
+            next.host == registrarHost &&
+            next.port == 80 &&
+            next.userInfo.isEmpty) {
+          next = next.replace(scheme: 'https', port: 443);
+        }
         _rememberGateway(next);
         uri = next;
         continue;
