@@ -256,7 +256,7 @@ class _WeeklyTimetableState extends State<WeeklyTimetable> {
                         ),
                       for (final entry in layout.untimed)
                         ListTile(
-                          title: Text(entry.item.courseName),
+                          title: Text(entry.item.displayTitle),
                           subtitle: Text('${entry.day} · 时间待定'),
                           onTap: () => widget.onOpenItem(entry.item),
                         ),
@@ -345,7 +345,7 @@ class _TimetableEvent extends StatelessWidget {
     );
     final color = colors.accent;
     final foreground = colors.accent;
-    final label = '${item.courseName}\n${item.timeLabel}\n${item.location}';
+    final label = '${item.displayTitle}\n${item.timeLabel}\n${item.location}';
     return Semantics(
       label: label,
       button: true,
@@ -381,7 +381,7 @@ class _TimetableEvent extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.topLeft,
                             child: Text(
-                              item.courseName,
+                              item.displayTitle,
                               maxLines: short
                                   ? 2
                                   : compact

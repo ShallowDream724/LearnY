@@ -125,6 +125,7 @@ HomeScheduleSnapshot mergeHomeScheduleSnapshots({
               ? item.location
               : preferred.location,
           source: preferred.source,
+          isExam: preferred.isExam,
           endTimeInferred: preferred.endTimeInferred,
           periodLabel: preferred.periodLabel,
         );
@@ -198,7 +199,9 @@ HomeScheduleSnapshot reconcileScheduleSources({
   );
   final actual = activeCalendar.itemsByDateKey.values
       .expand((items) => items)
-      .where((item) => item.source == ScheduleItemSource.registrar)
+      .where(
+        (item) => item.source == ScheduleItemSource.registrar && !item.isExam,
+      )
       .toList();
   final coveredIds = actual
       .map((item) => item.courseId)
@@ -324,7 +327,7 @@ String? _scheduleItemIdentityKey(TodayScheduleItem item) {
   }
   final startTime = item.startTime.trim();
   final location = item.location.trim();
-  return '$courseIdentity|$startTime|$location';
+  return '${item.isExam}|$courseIdentity|$startTime|$location';
 }
 
 List<TodayScheduleItem> _mergeAdjacentScheduleItems(
@@ -381,7 +384,7 @@ bool _canMergeAdjacentScheduleItems(
   TodayScheduleItem current,
   TodayScheduleItem next,
 ) {
-  if (!_matchesScheduleCourse(current, next)) {
+  if (current.isExam || next.isExam || !_matchesScheduleCourse(current, next)) {
     return false;
   }
 
@@ -408,6 +411,7 @@ String _scheduleCourseSortKey(TodayScheduleItem item) {
 }
 
 bool _matchesScheduleCourse(TodayScheduleItem left, TodayScheduleItem right) {
+  if (left.isExam != right.isExam) return false;
   final leftCourseId = left.courseId?.trim() ?? '';
   final rightCourseId = right.courseId?.trim() ?? '';
   if (leftCourseId.isNotEmpty && rightCourseId.isNotEmpty) {
@@ -546,6 +550,7 @@ TodayScheduleItem? _mapCalendarEvent(
     startTime: startTime,
     endTime: endTime,
     location: location,
+    isExam: event.status.trim() == '考试',
     endTimeInferred: endTime.isEmpty && startTime.isNotEmpty,
   );
 }

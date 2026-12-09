@@ -106,13 +106,14 @@ Future<bool> showScheduleItemDetails(
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(item.courseName),
+        title: Text(item.displayTitle),
         content: Text(
           [
             item.timeLabel,
             if (item.periodLabel.isNotEmpty) item.periodLabel,
             item.location.isEmpty ? '地点待定' : item.location,
-            if (item.endTimeInferred) '下课时间以课程实际安排为准',
+            if (item.endTimeInferred)
+              item.isExam ? '结束时间以教务安排为准' : '下课时间以课程实际安排为准',
           ].join('\n'),
         ),
         actions: [

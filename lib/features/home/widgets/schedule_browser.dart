@@ -409,7 +409,7 @@ class _DailyCourseTile extends StatelessWidget {
       ),
     );
     final title = Text(
-      item.courseName,
+      item.displayTitle,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: AppTypography.titleMedium.copyWith(
@@ -460,11 +460,17 @@ class _DailyCourseTile extends StatelessWidget {
         },
       ),
     );
-    void open() => canOpen
-        ? onOpen(item.courseId!)
-        : showScheduleItemDetails(context, item);
+    Future<void> open() async {
+      if (canOpen && !item.isExam) {
+        onOpen(item.courseId!);
+        return;
+      }
+      final openCourse = await showScheduleItemDetails(context, item);
+      if (openCourse && context.mounted) onOpen(item.courseId!);
+    }
+
     return Tooltip(
-      message: '${item.courseName}\n${item.timeLabel}\n${item.location}',
+      message: '${item.displayTitle}\n${item.timeLabel}\n${item.location}',
       child: StudySurface(
         radius: 12,
         tone: StudyPalette.course(context, item.courseId ?? item.courseName),

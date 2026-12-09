@@ -293,9 +293,72 @@ void main() {
       expect(items.first.startTime, '13:30');
       expect(items.first.endTime, '16:55');
     });
+
+    test('keeps adjacent exams and classes separate for the same course', () {
+      final days = buildHomeScheduleDays(DateTime(2027, 1, 4));
+      final snapshot = buildHomeScheduleSnapshotFromCalendarEvents(
+        days: days,
+        courseIdsByName: const {'高等数学': 'math'},
+        events: const [
+          api.CalendarEvent(
+            location: '六教',
+            status: '2',
+            startTime: '08:00',
+            endTime: '09:35',
+            date: '20270104',
+            courseName: '高等数学',
+          ),
+          api.CalendarEvent(
+            location: '六教',
+            status: '考试',
+            startTime: '09:50',
+            endTime: '11:25',
+            date: '20270104',
+            courseName: '高等数学',
+          ),
+        ],
+      );
+
+      final decoded = decodeHomeScheduleSnapshotCachePayload(
+        days: days,
+        raw: encodeHomeScheduleSnapshotCachePayload(
+          semesterId: 'exam-test',
+          snapshot: snapshot,
+        ),
+      )!;
+      final items = decoded.itemsFor(days.first);
+      expect(items.map((item) => item.displayTitle), ['高等数学', '【考试】高等数学']);
+      expect(items.map((item) => item.isExam), [false, true]);
+      expect(items.map((item) => item.timeLabel), [
+        '08:00-09:35',
+        '09:50-11:25',
+      ]);
+    });
   });
 
   group('home schedule cache payload', () {
+    test('reads old cache versions with no exam classification', () {
+      final days = buildHomeScheduleDays(DateTime(2027, 1, 4));
+      for (final version in [1, 2, 3]) {
+        final snapshot = decodeHomeScheduleSnapshotCachePayload(
+          days: days,
+          raw: jsonEncode({
+            'version': version,
+            'semesterId': 'exam-test',
+            'days': days.map((day) => day.dateKey).toList(),
+            'itemsByDateKey': {
+              days.first.dateKey: [
+                {'courseName': '【考试】高等数学', 'startTime': '08:00'},
+              ],
+            },
+          }),
+        )!;
+        final item = snapshot.itemsFor(days.first).single;
+        expect(item.isExam, isFalse);
+        expect(item.displayTitle, '【考试】高等数学');
+      }
+    });
+
     test(
       'round-trips a cached remote snapshot for the same semester and days',
       () {
@@ -423,6 +486,52 @@ void main() {
   });
 
   group('mergeHomeScheduleSnapshots', () {
+    test('an exam does not replace a same-name routine on uncovered dates', () {
+      final days = buildHomeScheduleDays(DateTime(2027, 1, 4));
+      final calendar = HomeScheduleSnapshot(
+        days: days,
+        itemsByDateKey: {
+          days.first.dateKey: const [
+            TodayScheduleItem(
+              courseId: 'math',
+              courseName: '高等数学',
+              startTime: '08:00',
+              endTime: '09:35',
+              location: '六教',
+              isExam: true,
+            ),
+          ],
+        },
+      );
+      final routine = HomeScheduleSnapshot(
+        days: days,
+        hasRoutineData: true,
+        itemsByDateKey: {
+          days.first.dateKey: const [
+            TodayScheduleItem(
+              courseId: 'math',
+              courseName: '高等数学',
+              startTime: '08:00',
+              endTime: '09:35',
+              location: '六教',
+              source: ScheduleItemSource.routine,
+            ),
+          ],
+        },
+      );
+
+      final reconciled = reconcileScheduleSources(
+        calendar: calendar,
+        routine: routine,
+        withdrawnCourseIds: const {},
+        today: days.first.date,
+      );
+      expect(
+        reconciled.itemsFor(days.first).map((item) => item.isExam),
+        unorderedEquals([false, true]),
+      );
+    });
+
     test('keeps local items when registrar snapshot is missing a course', () {
       final days = buildHomeScheduleDays(DateTime(2026, 3, 16), length: 1);
       final remote = buildHomeScheduleSnapshotFromCalendarEvents(

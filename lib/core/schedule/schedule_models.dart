@@ -2,6 +2,10 @@ import 'package:intl/intl.dart';
 
 enum ScheduleItemSource { registrar, routine, legacy }
 
+final _examTitlePrefix = RegExp(
+  r'^(?:[【\[［（(](?:期中|期末)?考试[】\]］）)]|(?:期中|期末)?考试(?:[：:\s·-]|$))',
+);
+
 class TodayScheduleItem {
   const TodayScheduleItem({
     this.courseId,
@@ -10,6 +14,7 @@ class TodayScheduleItem {
     required this.endTime,
     required this.location,
     this.source = ScheduleItemSource.registrar,
+    this.isExam = false,
     this.endTimeInferred = false,
     this.periodLabel = '',
   });
@@ -20,8 +25,14 @@ class TodayScheduleItem {
   final String endTime;
   final String location;
   final ScheduleItemSource source;
+  final bool isExam;
   final bool endTimeInferred;
   final String periodLabel;
+
+  String get displayTitle {
+    if (!isExam || _examTitlePrefix.hasMatch(courseName)) return courseName;
+    return courseName.isEmpty ? '考试' : '【考试】$courseName';
+  }
 
   String get timeLabel {
     if (endTimeInferred && startTime.isNotEmpty) return '$startTime 起';

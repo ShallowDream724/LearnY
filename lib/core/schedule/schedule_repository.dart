@@ -440,6 +440,7 @@ class ScheduleRepository {
             endTime: item.endTime,
             location: item.location,
             source: item.source,
+            isExam: item.isExam,
             endTimeInferred: item.endTimeInferred,
             periodLabel: item.periodLabel,
           ),

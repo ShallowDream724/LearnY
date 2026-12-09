@@ -29,6 +29,7 @@ Future<void> _pump(
   DateTime? initial,
   AcademicTermDates term = _term,
   List<api.CalendarEvent> calendarEvents = const [],
+  Map<String, String>? courseIdsByName,
 }) async {
   await tester.pumpWidget(const SizedBox());
   tester.view.devicePixelRatio = 1;
@@ -38,6 +39,7 @@ Future<void> _pump(
       buildHomeScheduleSnapshotFromCalendarEvents(
         days: days,
         events: calendarEvents,
+        courseIdsByName: courseIdsByName,
       );
   await tester.pumpWidget(
     ProviderScope(
@@ -214,38 +216,45 @@ void main() {
       tester,
       width: 1280,
       initial: DateTime(2027, 1, 11),
+      courseIdsByName: const {'高等数学': 'math'},
       calendarEvents: const [
         api.CalendarEvent(
           location: '考场 B',
-          status: 'fixture-unknown',
+          status: '考试',
           startTime: '11：15',
           endTime: '12：40',
           date: '20270111',
-          courseName: '后场考试',
+          courseName: '【考试】线性代数',
         ),
         api.CalendarEvent(
           location: '考场 A',
-          status: 'fixture-unknown',
+          status: '考试',
           startTime: '9：30',
           endTime: '11：00',
           date: '20270111',
-          courseName: '早场考试',
+          courseName: '高等数学',
         ),
       ],
     );
-    final early = find.text('早场考试');
-    final late = find.text('后场考试');
+    final early = find.text('【考试】高等数学');
+    final late = find.text('【考试】线性代数');
     expect(tester.getTopLeft(early).dx, lessThan(tester.getTopLeft(late).dx));
+    await tester.tap(early);
+    await tester.pumpAndSettle();
+    expect(find.text('09:30-11:00\n考场 A'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '进入课程'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('查看整周课表'));
     await tester.pumpAndSettle();
     final earlyBlock = find.descendant(
       of: find.byType(Dialog),
-      matching: find.byTooltip('早场考试\n09:30-11:00\n考场 A'),
+      matching: find.byTooltip('【考试】高等数学\n09:30-11:00\n考场 A'),
     );
     final lateBlock = find.descendant(
       of: find.byType(Dialog),
-      matching: find.byTooltip('后场考试\n11:15-12:40\n考场 B'),
+      matching: find.byTooltip('【考试】线性代数\n11:15-12:40\n考场 B'),
     );
     expect(
       tester.getTopLeft(earlyBlock).dy,

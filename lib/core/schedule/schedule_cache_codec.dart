@@ -71,6 +71,7 @@ String encodeHomeScheduleSnapshotCachePayload({
                 'endTime': item.endTime,
                 'location': item.location,
                 'source': item.source.name,
+                if (item.isExam) 'isExam': true,
                 'endTimeInferred': item.endTimeInferred,
                 'periodLabel': item.periodLabel,
               },
@@ -138,6 +139,7 @@ HomeScheduleSnapshot? decodeHomeScheduleSnapshotCachePayload({
                       .where((source) => source.name == item['source'])
                       .firstOrNull ??
                   ScheduleItemSource.legacy,
+              isExam: item['isExam'] == true,
               endTimeInferred: item['endTimeInferred'] == true,
               periodLabel: item['periodLabel']?.toString() ?? '',
             ),
