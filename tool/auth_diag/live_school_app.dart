@@ -21,6 +21,7 @@ import 'package:learn_y/features/auth/widgets/identity_auth_web_surface_windows.
 import 'package:webview_windows/webview_windows.dart';
 
 import 'live_school_credential_prompt.dart';
+import 'live_school_file_prefix.dart';
 import 'live_school_reads.dart';
 import 'registrar_route_trace.dart';
 
@@ -217,7 +218,13 @@ class _SchoolCheckPageState extends State<_SchoolCheckPage> {
         );
       }
       _canRetryRegistrar =
-          await runSchoolReadChecks(widget.helper, clock, _report) ==
+          await runSchoolReadChecks(
+            widget.helper,
+            clock,
+            _report,
+            probeFilePrefix: (files) =>
+                probeCourseFilePrefix(widget.helper, files, _report),
+          ) ==
           RegistrarReadOutcome.needsAuthorization;
     } catch (_) {
       _report('check', 'failed', clock);
@@ -226,20 +233,76 @@ class _SchoolCheckPageState extends State<_SchoolCheckPage> {
     }
   }
 
-  Future<AuthEntryResult?> _openLogin(AuthEntryRequest request) =>
-      Navigator.of(context).push<AuthEntryResult>(
-        MaterialPageRoute(
-          builder: (_) => IdentityAuthFlowScreen(
-            request: request,
-            webSurfaceFactory: (callbacks) =>
-                WindowsIdentityAuthWebSurfaceController(
-                  callbacks,
-                  initializeEnvironment: () =>
-                      _privateEnvironment ??= _initializePrivateWebView(),
-                ),
-          ),
+  Future<AuthEntryResult?> _openLogin(AuthEntryRequest request) {
+    final clock = Stopwatch()..start();
+    return Navigator.of(context).push<AuthEntryResult>(
+      MaterialPageRoute(
+        builder: (_) => IdentityAuthFlowScreen(
+          request: request,
+          onNavigationDiagnostic: (event) => _reportWebNavigation(event, clock),
+          webSurfaceFactory: (callbacks) =>
+              WindowsIdentityAuthWebSurfaceController(
+                callbacks,
+                initializeEnvironment: () =>
+                    _privateEnvironment ??= _initializePrivateWebView(),
+              ),
         ),
-      );
+      ),
+    );
+  }
+
+  void _reportWebNavigation(Map<String, Object> event, Stopwatch clock) {
+    const statuses = {
+      'contentLoading',
+      'documentObserved',
+      'domObserverUnavailable',
+      'domReadySignal',
+      'fallbackDocumentChanged',
+      'fallbackPageRejected',
+      'fallbackPageVerified',
+      'fallbackStarted',
+      'navigationCompleted',
+      'openCourseHome',
+      'openCourseHomeFailed',
+      'pageFinished',
+      'pageFinishedBusy',
+      'probeInterrupted',
+      'probeNoDocument',
+      'sourceChanged',
+    };
+    const pages = {
+      'identity',
+      'learnCourseHome',
+      'learnLogin',
+      'learnOther',
+      'learnRoleRedirect',
+      'learnRoamingCallback',
+      'learnRoot',
+      'other',
+      'unavailable',
+    };
+    const readyStates = {'complete', 'interactive', 'loading'};
+    final status = event['stage'];
+    final page = event['page'];
+    final ready = event['readyState'];
+    _report(
+      'webNavigation',
+      statuses.contains(status) ? status as String : 'unknown',
+      clock,
+      {
+        'page': pages.contains(page) ? page : 'unknown',
+        if (ready != null)
+          'readyState': readyStates.contains(ready) ? ready : 'unknown',
+        for (final key in [
+          'hasCourseFrame',
+          'hasLogoutLink',
+          'hasCourseHomeLink',
+          'hasPasswordForm',
+        ])
+          if (event[key] is bool) key: event[key],
+      },
+    );
+  }
 
   Future<void> _retryRegistrar() async {
     if (!_finished || !_canRetryRegistrar) return;

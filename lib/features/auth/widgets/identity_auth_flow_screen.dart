@@ -23,11 +23,13 @@ class IdentityAuthFlowScreen extends ConsumerStatefulWidget {
     super.key,
     required this.request,
     this.webSurfaceFactory = createIdentityAuthWebSurfaceController,
+    this.onNavigationDiagnostic,
   });
 
   final AuthEntryRequest request;
   final IdentityAuthWebSurfaceController Function(IdentityAuthWebCallbacks)
   webSurfaceFactory;
+  final IdentityAuthNavigationDiagnosticCallback? onNavigationDiagnostic;
 
   @override
   ConsumerState<IdentityAuthFlowScreen> createState() =>
@@ -36,6 +38,9 @@ class IdentityAuthFlowScreen extends ConsumerStatefulWidget {
 
 class _IdentityAuthFlowScreenState
     extends ConsumerState<IdentityAuthFlowScreen> {
+  static const _accountMismatchNotice =
+      '统一身份页面登录的账号与 LearnY 中输入的账号不同。请在 LearnY 重新输入同一账号以启用自动重新登录。';
+
   late final IdentityAuthWebSurfaceController _webSurfaceController;
   late final CampusLoginContinuation _campusLogin;
   late final SsoRoamingNavigation _roamingNavigation;
@@ -44,6 +49,7 @@ class _IdentityAuthFlowScreenState
   String? _capturedTrustedFingerGenPrint;
   String? _capturedTrustedDeviceName;
   bool _capturedSingleLoginEnabled = false;
+  bool _submittedDifferentAccount = false;
   bool _didRequestTrustedBrowserEnrollment = false;
   bool _isTrustedBrowserRefreshPass = false;
   String? _bootstrappedUsername;
@@ -53,6 +59,7 @@ class _IdentityAuthFlowScreenState
   bool _isPageLoading = true;
   bool _isProcessing = false;
   bool _didAttemptAutoSubmit = false;
+  bool _didRequestCourseHome = false;
   bool _isWebSurfaceReady = false;
   String? _errorMessage;
   IdentityAuthWebAvailability? _webAvailability;
@@ -69,6 +76,8 @@ class _IdentityAuthFlowScreenState
         onPageFinished: _onPageFinished,
         onNavigationRequest: _onNavigationRequest,
         onJavaScriptMessage: _handleJavaScriptMessage,
+        onLearnShellReady: _onLearnShellReady,
+        onNavigationDiagnostic: widget.onNavigationDiagnostic,
       ),
     );
     _campusLogin = CampusLoginContinuation(
@@ -126,10 +135,12 @@ class _IdentityAuthFlowScreenState
     _capturedTrustedFingerGenPrint = null;
     _capturedTrustedDeviceName = null;
     _capturedSingleLoginEnabled = false;
+    _submittedDifferentAccount = false;
     _didRequestTrustedBrowserEnrollment = false;
     _isTrustedBrowserRefreshPass = isTrustedBrowserRefreshPass;
     _trustedBrowserCaptureCompleter = null;
     _didAttemptAutoSubmit = false;
+    _didRequestCourseHome = false;
     if (!isTrustedBrowserRefreshPass) {
       _bootstrappedUsername = null;
     }
@@ -140,6 +151,10 @@ class _IdentityAuthFlowScreenState
       await _webSurfaceController.clearBrowsingData();
     }
 
+    if (!mounted) return;
+    if (isTrustedBrowserRefreshPass) {
+      setState(() => _isProcessing = false);
+    }
     await _webSurfaceController.loadUrl(urls.idLogin());
   }
 
@@ -154,13 +169,15 @@ class _IdentityAuthFlowScreenState
   }
 
   Future<void> _onPageFinished(String url) async {
+    _reportNavigation('pageFinished', url);
     if (mounted && _campusLogin.isActive) {
       setState(() => _isPageLoading = false);
       await _campusLogin.onPageFinished(url);
       if (mounted && _campusLogin.isActive) await _injectCredential(url);
       return;
     }
-    if (!mounted || _isProcessing) {
+    if (!mounted || _isProcessing || _pendingEnrollmentResult != null) {
+      _reportNavigation('pageFinishedBusy', url);
       return;
     }
 
@@ -169,12 +186,37 @@ class _IdentityAuthFlowScreenState
     });
 
     if (ref.read(ssoTicketParserProvider).shouldAttemptFallback(url)) {
-      await _fallbackCookieExtraction();
+      await _fallbackCookieExtraction(Uri.parse(url));
       return;
     }
 
     await _injectCredential(url);
   }
+
+  Future<void> _onLearnShellReady(String url) async {
+    if (!mounted ||
+        _isProcessing ||
+        _campusLogin.isActive ||
+        _pendingEnrollmentResult != null ||
+        _didRequestCourseHome) {
+      return;
+    }
+    _didRequestCourseHome = true;
+    _reportNavigation('openCourseHome', url);
+    try {
+      await _webSurfaceController.loadUrl(urls.learnStudentCourseListPage());
+    } catch (_) {
+      _reportNavigation('openCourseHomeFailed', url);
+    }
+  }
+
+  void _reportNavigation(String stage, String address, {String? readyState}) =>
+      reportIdentityAuthNavigation(
+        widget.onNavigationDiagnostic,
+        stage,
+        address,
+        readyState: readyState,
+      );
 
   Future<void> _injectCredential(String url) async {
     if (!widget.request.shouldInjectCredential) {
@@ -182,7 +224,11 @@ class _IdentityAuthFlowScreenState
     }
 
     final uri = Uri.tryParse(url);
-    if (uri?.host != Uri.parse(urls.idPrefix).host) {
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.origin != urls.idPrefix ||
+        uri.userInfo.isNotEmpty) {
       return;
     }
 
@@ -231,10 +277,27 @@ class _IdentityAuthFlowScreenState
       }
       switch (raw['type']) {
         case 'loginForm':
+          final accountMatchesInput = data['accountMatchesInput'];
+          if (accountMatchesInput is bool) {
+            _submittedDifferentAccount = !accountMatchesInput;
+          }
+          if (_submittedDifferentAccount) {
+            _capturedFormData = null;
+            _capturedSingleLoginEnabled = false;
+            _capturedTrustedFingerGenPrint = null;
+            _capturedTrustedDeviceName = null;
+            _didRequestTrustedBrowserEnrollment = false;
+            final completer = _trustedBrowserCaptureCompleter;
+            if (completer != null && !completer.isCompleted) {
+              completer.complete();
+            }
+            return;
+          }
           _capturedFormData = _readEnrollmentFields(data);
           _capturedSingleLoginEnabled = data['singleLoginEnabled'] == true;
           return;
         case 'trustedBrowserRequested':
+          if (_submittedDifferentAccount) return;
           _didRequestTrustedBrowserEnrollment = true;
           final deviceName = data['deviceName'];
           if (deviceName is String && deviceName.trim().isNotEmpty) {
@@ -242,6 +305,7 @@ class _IdentityAuthFlowScreenState
           }
           return;
         case 'trustedBrowser':
+          if (_submittedDifferentAccount) return;
           final token = data['fingerGenPrint'];
           if (token is! String || token.trim().isEmpty) {
             return;
@@ -307,36 +371,69 @@ class _IdentityAuthFlowScreenState
     }
   }
 
-  Future<void> _fallbackCookieExtraction() async {
+  Future<void> _fallbackCookieExtraction(Uri readyUri) async {
     if (_isProcessing || _campusLogin.isActive) {
       return;
     }
 
-    setState(() {
-      _isProcessing = true;
-      _isPageLoading = true;
-      _errorMessage = null;
-    });
-
+    _reportNavigation('fallbackStarted', readyUri.toString());
     try {
+      final readyPath = readyUri.path.endsWith('/')
+          ? readyUri.path.substring(0, readyUri.path.length - 1)
+          : readyUri.path;
       final rawPage = await _webSurfaceController.runJavaScriptReturningResult(
         '''
         (() => {
-          const page = {url: location.href};
-          if (location.origin === '${urls.learnPrefix}') {
-            page.html = document.documentElement.outerHTML;
-            page.cookies = document.cookie;
+          const path = location.pathname;
+          const normalizedPath = path.endsWith('/') ? path.slice(0, -1) : path;
+          if (location.origin !== '${urls.learnPrefix}' ||
+              normalizedPath !== ${jsonEncode(readyPath)}) {
+            return JSON.stringify(null);
           }
-          return JSON.stringify(page);
+          return JSON.stringify({
+            url: location.href,
+            readyState: document.readyState,
+            html: document.documentElement.outerHTML,
+            cookies: document.cookie
+          });
         })()
         ''',
       );
-      if (!mounted) return;
-      final page = jsonDecode(_decodeStringResult(rawPage)) as Map;
+      if (!mounted || _isProcessing || _campusLogin.isActive) return;
+      final page = jsonDecode(_decodeStringResult(rawPage));
+      if (page is! Map) {
+        _reportNavigation('fallbackDocumentChanged', readyUri.toString());
+        return;
+      }
       final pageUrl = page['url'] as String;
-      final pageSnapshot = ref
-          .read(ssoFallbackPageParserProvider)
-          .parse(page['html'] as String? ?? '', pageUri: Uri.tryParse(pageUrl));
+      final pageUri = Uri.tryParse(pageUrl);
+      if (!isLearnFallbackPageUri(pageUri) || page['html'] is! String) return;
+      final SsoFallbackPageSnapshot pageSnapshot;
+      final readyState = page['readyState'] as String?;
+      try {
+        pageSnapshot = ref
+            .read(ssoFallbackPageParserProvider)
+            .parse(page['html'] as String, pageUri: pageUri);
+      } on SsoFallbackParseException {
+        _reportNavigation(
+          'fallbackPageRejected',
+          pageUrl,
+          readyState: readyState,
+        );
+        if (readyState == 'interactive') return;
+        rethrow;
+      }
+      _reportNavigation(
+        'fallbackPageVerified',
+        pageUrl,
+        readyState: readyState,
+      );
+
+      setState(() {
+        _isProcessing = true;
+        _isPageLoading = true;
+        _errorMessage = null;
+      });
 
       final cookieString =
           (await _webSurfaceController.getCookieHeaderForUrl(pageUrl)) ??
@@ -386,24 +483,44 @@ class _IdentityAuthFlowScreenState
     )
     bootstrap,
   }) async {
+    if (!mounted || _rejectMismatchedSettingsAttempt()) return;
     await _transferCampusIdentity();
     final payload = await _resolveEnrollmentPayloadIfNeeded();
-    final shouldRefresh = _shouldRefreshTrustedBrowserState(payload);
+    if (!mounted || _rejectMismatchedSettingsAttempt()) return;
+    final accountMismatch = _submittedDifferentAccount;
+    final shouldRefresh =
+        !accountMismatch && _shouldRefreshTrustedBrowserState(payload);
+    final skipEnrollment = accountMismatch || shouldRefresh;
     final pendingUsername = _bootstrappedUsername;
     final coordinator = ref.read(authEntryCoordinatorProvider);
-    final result = pendingUsername != null
+    final result = pendingUsername != null && !accountMismatch
         ? await coordinator.configureAutoReloginForExistingSession(
             username: pendingUsername,
             enrollmentPayload: payload,
           )
         : await bootstrap(
-            shouldRefresh ? const AuthEntryRequest.loginOnly() : widget.request,
-            shouldRefresh ? null : payload,
+            skipEnrollment
+                ? const AuthEntryRequest.loginOnly()
+                : widget.request,
+            skipEnrollment ? null : payload,
             widget.request.requiresAutoRelogin,
           );
     if (!mounted) return;
     if (widget.request.requiresAutoRelogin) {
       _bootstrappedUsername = result.username;
+      if (accountMismatch) {
+        _pendingEnrollmentResult = AuthEntryResult(
+          username: result.username,
+          noticeMessage: _accountMismatchNotice,
+        );
+        setState(() {
+          _canRetryEnrollment = false;
+          _errorMessage = _accountMismatchNotice;
+          _isProcessing = false;
+          _isPageLoading = false;
+        });
+        return;
+      }
       if (shouldRefresh) {
         await _startTrustedBrowserRefresh(result.username);
         return;
@@ -412,6 +529,19 @@ class _IdentityAuthFlowScreenState
       return;
     }
     Navigator.of(context).pop(result);
+  }
+
+  bool _rejectMismatchedSettingsAttempt() {
+    if (!_submittedDifferentAccount || widget.request.completesLogin) {
+      return false;
+    }
+    Navigator.of(context).pop(
+      AuthEntryResult(
+        username: ref.read(authProvider).username ?? '',
+        noticeMessage: _accountMismatchNotice,
+      ),
+    );
+    return true;
   }
 
   Future<void> _finishEnrollmentResult(AuthEntryResult result) async {
@@ -438,7 +568,12 @@ class _IdentityAuthFlowScreenState
 
   Future<void> _retryEnrollment() async {
     final username = _bootstrappedUsername;
-    if (username == null || _isProcessing || _campusLogin.isActive) return;
+    if (username == null ||
+        _isProcessing ||
+        _campusLogin.isActive ||
+        _submittedDifferentAccount) {
+      return;
+    }
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
@@ -466,7 +601,7 @@ class _IdentityAuthFlowScreenState
 
   Future<AutoReloginEnrollmentPayload?>
   _resolveEnrollmentPayloadIfNeeded() async {
-    if (!widget.request.requiresAutoRelogin) {
+    if (!widget.request.requiresAutoRelogin || _submittedDifferentAccount) {
       return null;
     }
 
@@ -478,6 +613,7 @@ class _IdentityAuthFlowScreenState
       hasReusableFingerToken:
           fingerGenPrint.isNotEmpty || fingerGenPrint3.isNotEmpty,
     );
+    if (_submittedDifferentAccount) return null;
 
     final input = widget.request.input!;
     final trustedToken = _capturedTrustedFingerGenPrint;
@@ -528,15 +664,10 @@ class _IdentityAuthFlowScreenState
     }
 
     setState(() {
-      _isProcessing = false;
       _isPageLoading = true;
       _errorMessage = null;
     });
 
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    if (!mounted) {
-      return;
-    }
     await _prepareLoginPage(isTrustedBrowserRefreshPass: true);
   }
 
@@ -563,7 +694,9 @@ class _IdentityAuthFlowScreenState
       Navigator.of(context).pop(
         AuthEntryResult(
           username: username,
-          noticeMessage: '已完成登录，可稍后在“我的”页重新启用自动重新登录',
+          noticeMessage: _submittedDifferentAccount
+              ? _accountMismatchNotice
+              : '已完成登录，可稍后在“我的”页重新启用自动重新登录',
         ),
       );
     } catch (_) {
@@ -603,6 +736,7 @@ class _IdentityAuthFlowScreenState
     final raw = await _webSurfaceController.runJavaScriptReturningResult('''
       (function() {
         const data = {};
+        if (location.origin !== '${urls.idPrefix}') return JSON.stringify(data);
         const ids = ['fingerPrint', 'fingerGenPrint', 'fingerGenPrint3', 'deviceName'];
         for (const id of ids) {
           const element = document.getElementById(id);
@@ -664,6 +798,7 @@ class _IdentityAuthFlowScreenState
 
     return '''
       (function() {
+        if (location.origin !== '${urls.idPrefix}') return;
         const hasBridge =
           (
             window.LearnYIdentityAuth &&
@@ -814,6 +949,14 @@ class _IdentityAuthFlowScreenState
           }
           form.__learnyCaptured = true;
           form.addEventListener('formdata', function(event) {
+            const accountField = document.getElementById('i_user');
+            const submittedValue = accountField?.form === form ? accountField.value : '';
+            const submittedAccount = typeof submittedValue === 'string' ? submittedValue.trim() : '';
+            const accountMatchesInput = submittedAccount ? submittedAccount === username.trim() : null;
+            if (accountMatchesInput === false) {
+              send('loginForm', {accountMatchesInput: false});
+              return;
+            }
             const data = event.formData;
             const singleLoginEnabled = data.has('singleLogin') &&
               Array.from(form.elements).some(function(field) {
@@ -821,6 +964,7 @@ class _IdentityAuthFlowScreenState
                   field.matches('input[type="checkbox"]:checked:enabled');
               });
             send('loginForm', {
+              accountMatchesInput: accountMatchesInput,
               fingerPrint: data.get('fingerPrint') || '',
               fingerGenPrint: data.get('fingerGenPrint') || '',
               fingerGenPrint3: data.get('fingerGenPrint3') || '',
@@ -1036,10 +1180,11 @@ class _IdentityAuthFlowScreenState
               child: Wrap(
                 spacing: 12,
                 children: [
-                  TextButton(
-                    onPressed: _retryEnrollment,
-                    child: const Text('重试校验'),
-                  ),
+                  if (!_submittedDifferentAccount)
+                    TextButton(
+                      onPressed: _retryEnrollment,
+                      child: const Text('重试校验'),
+                    ),
                   if (widget.request.completesLogin &&
                       _pendingEnrollmentResult?.autoReloginConfigured != true)
                     TextButton(

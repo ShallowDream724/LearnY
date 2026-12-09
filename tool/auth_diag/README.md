@@ -54,6 +54,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\auth_diag\run_live_sc
 
 文件和作业分别从当前课程中抽样，最多各查六门，遇到第一门有结果的课程即结束该项。`registrarTrace` 记录正式客户端的教务、WebVPN、统一身份及 OAuth 响应。路径只显示固定类别或脱敏模板，HTML 只显示已知页面类别和官方回调链接计数。遇到教务授权失败时，可点击「重新验证教务」，完成学校交互后再查询日期。当前会话在关闭窗口时清除。
 
+`webNavigation` 记录正式 WebView 的导航阶段、学校页面类别和文档就绪状态。学堂首页的判断只记录课程框架、退出链接、课程首页链接和密码表单是否出现。
+
+作业结果包含样本中的非空正文数。教务查询完成后会验证一份同源课程文件，最多读取 4 KiB 前缀并关闭流。文件检查仅报告 HTTP 状态、是否收到前缀和是否收到已认证文件。
+
 ## Registrar Calendar Probe
 
 `capture_calendar_gateway.mjs` opens an isolated Edge profile for manual campus

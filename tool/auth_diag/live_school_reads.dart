@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html;
 import 'package:learn_y/core/api/enums.dart';
 import 'package:learn_y/core/api/learning_read_api.dart';
 import 'package:learn_y/core/api/models.dart';
@@ -22,7 +23,9 @@ Future<RegistrarReadOutcome> runSchoolReadChecks(
   SchoolReadReport report, {
   DateTime? now,
   bool Function()? sawIdentityRedirect,
+  Future<void> Function(List<CourseFile>)? probeFilePrefix,
 }) async {
+  List<CourseFile>? sampledFiles;
   final semester = await _read(
     'currentSemester',
     api.getCurrentSemester,
@@ -41,7 +44,7 @@ Future<RegistrarReadOutcome> runSchoolReadChecks(
       report('courseHomework', 'noCourseSample', Stopwatch());
     } else {
       final candidates = courses.take(6);
-      await _sampleCourseItems(
+      sampledFiles = await _sampleCourseItems(
         'courseFiles',
         candidates,
         api.getFileList,
@@ -52,16 +55,23 @@ Future<RegistrarReadOutcome> runSchoolReadChecks(
         candidates,
         api.getHomeworkList,
         report,
+        details: (items) => {
+          'withDescription': items.where(_hasHomeworkDescription).length,
+        },
       );
     }
   }
 
-  return runRegistrarReadChecks(
+  final outcome = await runRegistrarReadChecks(
     api,
     report,
     now: now,
     sawIdentityRedirect: sawIdentityRedirect,
   );
+  if (probeFilePrefix != null && sampledFiles?.isNotEmpty == true) {
+    await probeFilePrefix(sampledFiles!);
+  }
+  return outcome;
 }
 
 Future<RegistrarReadOutcome> runRegistrarReadChecks(
@@ -116,28 +126,46 @@ Future<RegistrarReadOutcome> runRegistrarReadChecks(
       : RegistrarReadOutcome.completed;
 }
 
-Future<void> _sampleCourseItems<T>(
+Future<List<T>?> _sampleCourseItems<T>(
   String stage,
   Iterable<CourseInfo> courses,
   Future<List<T>> Function(String courseId) read,
-  SchoolReadReport report,
-) async {
+  SchoolReadReport report, {
+  Map<String, int> Function(List<T>)? details,
+}) async {
   final clock = Stopwatch()..start();
   var sampled = 0;
-  var count = 0;
+  List<T> items = [];
   try {
     for (final course in courses) {
       sampled++;
-      count = (await read(course.id)).length;
-      if (count > 0) break;
+      items = await read(course.id);
+      if (items.isNotEmpty) break;
     }
-    report(stage, 'ok', clock, {'count': count, 'coursesSampled': sampled});
+    report(stage, 'ok', clock, {
+      'count': items.length,
+      'coursesSampled': sampled,
+      ...?details?.call(items),
+    });
+    return items;
   } catch (error) {
     report(stage, 'failed', clock, {
       ..._describeReadFailure(error),
       'coursesSampled': sampled,
     });
+    return null;
   }
+}
+
+bool _hasHomeworkDescription(Homework homework) {
+  final source = homework.description;
+  if (source == null || source.trim().isEmpty) return false;
+  final description = html.parseFragment(source);
+  return description.text?.trim().isNotEmpty == true ||
+      description.querySelector(
+            'img[src], video[src], audio[src], iframe[src]',
+          ) !=
+          null;
 }
 
 Future<T?> _read<T>(

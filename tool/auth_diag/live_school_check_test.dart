@@ -129,7 +129,11 @@ void main() {
     expect(api.fileSamples, ['1', '2', '3']);
     expect(api.homeworkSamples, ['1', '2', '3', '4', '5', '6']);
     expect(counts['courseFiles'], {'count': 1, 'coursesSampled': 3});
-    expect(counts['courseHomework'], {'count': 0, 'coursesSampled': 6});
+    expect(counts['courseHomework'], {
+      'count': 0,
+      'coursesSampled': 6,
+      'withDescription': 0,
+    });
   });
 }
 
