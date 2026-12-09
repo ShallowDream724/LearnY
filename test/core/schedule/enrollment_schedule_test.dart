@@ -126,7 +126,7 @@ void main() {
       final result = reconcileScheduleSources(
         calendar: actual,
         routine: routine,
-        enrolledCourseIds: {'moved', 'new'},
+        withdrawnCourseIds: {},
         today: days.first.date,
       );
       expect(result.itemsFor(days[0]), isEmpty);
@@ -160,7 +160,7 @@ void main() {
     final result = reconcileScheduleSources(
       calendar: emptyScheduleSnapshot(days),
       routine: routine,
-      enrolledCourseIds: {'course'},
+      withdrawnCourseIds: {},
       today: days.first.date,
     );
 
@@ -186,7 +186,7 @@ void main() {
     final result = reconcileScheduleSources(
       calendar: calendar,
       routine: routine,
-      enrolledCourseIds: {'monday', 'wednesday'},
+      withdrawnCourseIds: {},
       today: days.first.date,
     );
 

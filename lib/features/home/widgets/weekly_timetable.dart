@@ -13,11 +13,13 @@ class WeeklyTimetable extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onOpenItem,
-    this.showEmptyWeekends = false,
+    this.isExamWeek = false,
+    this.alwaysShowWeekends = false,
   });
   final HomeScheduleSnapshot snapshot;
   final ValueChanged<TodayScheduleItem> onOpenItem;
-  final bool showEmptyWeekends;
+  final bool isExamWeek;
+  final bool alwaysShowWeekends;
   @override
   State<WeeklyTimetable> createState() => _WeeklyTimetableState();
 }
@@ -33,15 +35,18 @@ class _WeeklyTimetableState extends State<WeeklyTimetable> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final days = widget.snapshot.days
-        .where(
+    final snapshot = widget.snapshot;
+    final showWeekends =
+        widget.alwaysShowWeekends ||
+        snapshot.days.any(
           (day) =>
-              day.date.weekday <= 5 ||
-              widget.showEmptyWeekends ||
-              widget.snapshot.itemsFor(day).isNotEmpty,
-        )
-        .toList();
-    final layout = TimetableLayout.fromSnapshot(widget.snapshot);
+              day.date.weekday >= DateTime.saturday &&
+              snapshot.itemsFor(day).isNotEmpty,
+        );
+    final days = showWeekends
+        ? snapshot.days
+        : snapshot.days.where((day) => day.date.weekday < DateTime.saturday);
+    final layout = TimetableLayout.fromSnapshot(snapshot);
     final scale = math.max(
       1.0,
       MediaQuery.textScalerOf(context).scale(12) / 12,
@@ -245,7 +250,7 @@ class _WeeklyTimetableState extends State<WeeklyTimetable> {
                         Padding(
                           padding: const EdgeInsets.all(16),
                           child: Text(
-                            '本周没有课',
+                            widget.isExamWeek ? '本周暂无教务安排' : '本周没有课',
                             style: TextStyle(color: c.tertiary),
                           ),
                         ),

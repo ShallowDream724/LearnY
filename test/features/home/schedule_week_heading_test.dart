@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:learn_y/core/api/models.dart' as api;
 import 'package:learn_y/core/database/database.dart';
 import 'package:learn_y/core/design/theme.dart';
 import 'package:learn_y/core/schedule/schedule_models.dart';
@@ -15,6 +16,8 @@ const _term = AcademicTermDates(
   id: '2026-2027-1',
   start: '2026-09-14',
   end: '2027-01-17',
+  examStart: '2027-01-04',
+  examEnd: '2027-01-17',
 );
 final _today = DateTime(2026, 10, 8);
 
@@ -25,11 +28,17 @@ Future<void> _pump(
   bool known = true,
   DateTime? initial,
   AcademicTermDates term = _term,
+  List<api.CalendarEvent> calendarEvents = const [],
 }) async {
   await tester.pumpWidget(const SizedBox());
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 900);
   var selected = initial ?? _today;
+  HomeScheduleSnapshot snapshotFor(List<HomeScheduleDayOption> days) =>
+      buildHomeScheduleSnapshotFromCalendarEvents(
+        days: days,
+        events: calendarEvents,
+      );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -56,7 +65,7 @@ Future<void> _pump(
         scheduleWeekProvider.overrideWith(
           (ref, week) => Stream.value(
             ScheduleState(
-              snapshot: emptyScheduleSnapshot(buildHomeScheduleDays(week)),
+              snapshot: snapshotFor(buildHomeScheduleDays(week)),
               hasCalendarData: true,
             ),
           ),
@@ -88,10 +97,9 @@ Future<void> _pump(
                     days: days,
                     today: _today,
                     selectedDate: selected,
-                    firstDate: known ? DateTime.parse(term.start) : null,
-                    lastDate: known ? DateTime.parse(term.end) : null,
+                    term: known ? term : null,
                     onDateSelected: (date) => setState(() => selected = date),
-                    snapshot: emptyScheduleSnapshot(days),
+                    snapshot: snapshotFor(days),
                     onOpenCourse: (_) {},
                     onOpenWeek: () => showScheduleDialog(
                       context,
@@ -178,5 +186,74 @@ void main() {
         expect(find.byTooltip('下一周').hitTestable(), findsOneWidget);
       }
     }
+  });
+
+  testWidgets(
+    'daily and weekly views identify the two exam weeks across years',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      await _pump(tester, width: 320, scale: 2, initial: DateTime(2027, 1, 4));
+      expect(find.text('第 17 周 · 考试周 · 周一 · 2027/1/4'), findsOneWidget);
+      expect(find.text('当天暂无教务安排'), findsOneWidget);
+      await tester.tap(find.byTooltip('查看整周课表'));
+      await tester.pumpAndSettle();
+      expect(find.text('第 17 周 · 考试周 · 2027年 1/4 - 1/10'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一周'));
+      await tester.pumpAndSettle();
+      expect(find.text('第 18 周 · 考试周 · 2027年 1/11 - 1/17'), findsOneWidget);
+      expect(find.text('本周暂无教务安排'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('future exams with full-width clocks render in timed order', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    await _pump(
+      tester,
+      width: 1280,
+      initial: DateTime(2027, 1, 11),
+      calendarEvents: const [
+        api.CalendarEvent(
+          location: '考场 B',
+          status: 'fixture-unknown',
+          startTime: '11：15',
+          endTime: '12：40',
+          date: '20270111',
+          courseName: '后场考试',
+        ),
+        api.CalendarEvent(
+          location: '考场 A',
+          status: 'fixture-unknown',
+          startTime: '9：30',
+          endTime: '11：00',
+          date: '20270111',
+          courseName: '早场考试',
+        ),
+      ],
+    );
+    final early = find.text('早场考试');
+    final late = find.text('后场考试');
+    expect(tester.getTopLeft(early).dx, lessThan(tester.getTopLeft(late).dx));
+
+    await tester.tap(find.byTooltip('查看整周课表'));
+    await tester.pumpAndSettle();
+    final earlyBlock = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byTooltip('早场考试\n09:30-11:00\n考场 A'),
+    );
+    final lateBlock = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byTooltip('后场考试\n11:15-12:40\n考场 B'),
+    );
+    expect(
+      tester.getTopLeft(earlyBlock).dy,
+      lessThan(tester.getTopLeft(lateBlock).dy),
+    );
+    expect(find.textContaining('时间待定'), findsNothing);
+    await tester.tap(earlyBlock);
+    await tester.pumpAndSettle();
+    expect(find.text('09:30-11:00\n考场 A'), findsOneWidget);
   });
 }

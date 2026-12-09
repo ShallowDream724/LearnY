@@ -28,6 +28,9 @@ void main() {
         overrides: [
           authProvider.overrideWith((ref) => _OnlineAuth()),
           homeScheduleTodayProvider.overrideWith((ref) => DateTime(2026, 9, 7)),
+          homeScheduleWeekStartProvider.overrideWith(
+            (ref) => DateTime(2026, 9, 7),
+          ),
           scheduleRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -125,9 +128,11 @@ void main() {
           days.first.dateKey: const [
             TodayScheduleItem(
               courseName: 'Cached course',
+              courseId: 'roster-not-yet-loaded',
               startTime: '08:00',
               endTime: '09:35',
               location: 'Room 101',
+              source: ScheduleItemSource.registrar,
             ),
           ],
         },
@@ -185,6 +190,7 @@ void main() {
       );
 
       final refresh = container.read(homeScheduleActionsProvider).refresh();
+      final duplicate = container.read(homeScheduleActionsProvider).refresh();
       await client.started.future;
       var completed = false;
       refresh.whenComplete(() => completed = true);
@@ -192,6 +198,8 @@ void main() {
       expect(completed, isFalse);
       client.gate.completeError(StateError('offline'));
       expect(await refresh, isFalse);
+      expect(await duplicate, isFalse);
+      expect(client.calls, 1);
     },
   );
 
@@ -277,6 +285,57 @@ void main() {
       expect(state.isRefreshing, isFalse);
     },
   );
+
+  test(
+    'a new foreground opening refreshes despite recent cache and deduplicates its listeners',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final week = DateTime(2026, 9, 7);
+      final client = _CalendarApi();
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          authProvider.overrideWith((ref) => _CachedAuth()),
+          homeScheduleTodayProvider.overrideWith((ref) => week),
+          appForegroundOpenedAtProvider.overrideWith(
+            (ref) => DateTime.now().subtract(const Duration(minutes: 1)),
+          ),
+          learningReadApiProvider.overrideWithValue(client),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = scheduleWeekProvider(week);
+      Future<ScheduleState> listenForRefresh() {
+        final done = Completer<ScheduleState>();
+        var started = false;
+        final subscription = container.listen(provider, (_, next) {
+          final state = next.valueOrNull;
+          if (next.isLoading || state == null || done.isCompleted) return;
+          if (state.isRefreshing) {
+            started = true;
+          } else if (started) {
+            done.complete(state);
+          }
+        });
+        return done.future.whenComplete(subscription.close);
+      }
+
+      final mounted = container.listen(provider, (_, _) {});
+      addTearDown(mounted.close);
+      expect((await listenForRefresh()).hasCalendarData, isTrue);
+      expect(client.calls, hasLength(1));
+
+      final resumed = listenForRefresh();
+      final openedAt = DateTime.now();
+      container.read(appForegroundOpenedAtProvider.notifier).state = openedAt;
+      expect((await resumed).hasCalendarData, isTrue);
+      expect(client.calls, hasLength(2));
+      container.invalidate(provider);
+      expect((await container.read(provider.future)).hasCalendarData, isTrue);
+      expect(client.calls, hasLength(2));
+    },
+  );
 }
 
 class _CachedAuth extends StateNotifier<AuthState> implements AuthController {
@@ -293,6 +352,8 @@ class _RetryingScheduleRepository implements ScheduleRepository {
     required List<HomeScheduleDayOption> days,
     required bool fetchRemote,
     required SyncOperation operation,
+    DateTime? refreshRequestedAt,
+    bool fillMissingCurrentTerm = false,
   }) {
     calls++;
     return Stream.value(
@@ -344,6 +405,7 @@ class _CalendarApi implements LearningReadApi {
 class _DelayedFailingCalendarApi implements LearningReadApi {
   final started = Completer<void>();
   final gate = Completer<List<api.CalendarEvent>>();
+  int calls = 0;
 
   @override
   Future<List<api.CalendarEvent>> getCalendar(
@@ -351,6 +413,7 @@ class _DelayedFailingCalendarApi implements LearningReadApi {
     String endDate, {
     bool graduate = false,
   }) {
+    calls++;
     if (!started.isCompleted) started.complete();
     return gate.future;
   }

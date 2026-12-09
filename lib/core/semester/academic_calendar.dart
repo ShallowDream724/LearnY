@@ -7,10 +7,14 @@ class AcademicTermDates {
     required this.id,
     required this.start,
     required this.end,
+    this.examStart,
+    this.examEnd,
   });
   final String id;
   final String start;
   final String end;
+  final String? examStart;
+  final String? examEnd;
 
   int? weekNumberFor(DateTime date) {
     final first = DateTime.tryParse(start);
@@ -37,6 +41,24 @@ class AcademicTermDates {
   bool contains(DateTime date) =>
       !date.isBefore(DateTime.parse(start)) &&
       !date.isAfter(DateTime.parse(end));
+
+  bool isExamDate(DateTime date) => _examRangeOverlaps(date, date);
+
+  bool hasExamWeek(DateTime date) => _examRangeOverlaps(
+    DateTime(date.year, date.month, date.day - date.weekday + 1),
+    DateTime(date.year, date.month, date.day - date.weekday + 7),
+  );
+
+  bool _examRangeOverlaps(DateTime firstDay, DateTime lastDay) {
+    final firstExam = DateTime.tryParse(examStart ?? '');
+    final lastExam = DateTime.tryParse(examEnd ?? '');
+    if (firstExam == null || lastExam == null || lastExam.isBefore(firstExam)) {
+      return false;
+    }
+    final first = DateTime(firstDay.year, firstDay.month, firstDay.day);
+    final last = DateTime(lastDay.year, lastDay.month, lastDay.day);
+    return !last.isBefore(firstExam) && !first.isAfter(lastExam);
+  }
 }
 
 class AcademicCalendar {
@@ -56,6 +78,8 @@ class AcademicCalendar {
       id: semester.id,
       start: _key(start),
       end: _key(end),
+      examStart: maintained?.examStart,
+      examEnd: maintained?.examEnd,
     );
   }
 

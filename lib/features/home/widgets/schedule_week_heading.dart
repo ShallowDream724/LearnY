@@ -9,15 +9,19 @@ class ScheduleWeekHeading extends StatelessWidget {
     required this.weekNumber,
     required this.dateLabel,
     required this.style,
+    this.isExamWeek = false,
     this.textAlign = TextAlign.start,
   });
 
   final int? weekNumber;
   final String dateLabel;
   final TextStyle style;
+  final bool isExamWeek;
   final TextAlign textAlign;
 
-  String get _weekLabel => weekNumber == null ? '周次待确认' : '第 $weekNumber 周';
+  String get _weekLabel => weekNumber == null
+      ? '周次待确认'
+      : '第 $weekNumber 周${isExamWeek ? ' · 考试周' : ''}';
   String get label => '$_weekLabel · $dateLabel';
 
   @override

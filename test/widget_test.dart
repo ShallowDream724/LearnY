@@ -195,6 +195,11 @@ void main() {
     final first = actions.refresh();
     final second = actions.refresh();
     expect(identical(first, second), isTrue);
+    expect(
+      scheduleRefreshes,
+      1,
+      reason: 'calendar starts while content is pending',
+    );
     contentGate.complete(const SyncState(status: SyncStatus.success));
     await Future.wait([first, second]);
     expect(contentRefreshes, 1);
@@ -215,7 +220,7 @@ void main() {
     staleGate.complete(const SyncState(status: SyncStatus.cancelled));
     final staleResult = await staleRefresh;
     expect(staleResult.isCurrent, isFalse);
-    expect(scheduleRefreshes, 1);
+    expect(scheduleRefreshes, 2);
   });
 
   testWidgets('signed-out startup exposes usable login controls', (

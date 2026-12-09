@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 
 import '../api/models.dart' as api;
 import '../database/database.dart' as db;
+import 'schedule_clock.dart';
 import 'semester_schedule_cache.dart' as schedule_cache;
 import 'schedule_models.dart';
 
@@ -77,6 +78,7 @@ HomeScheduleSnapshot buildHomeScheduleSnapshotFromCachedCourses({
   required List<db.Course> courses,
   required String semesterStartDate,
   String? semesterEndDate,
+  bool Function(DateTime)? isExamDate,
 }) {
   final cache = schedule_cache.buildSemesterScheduleCacheFromCourses(
     semesterId: '',
@@ -87,6 +89,7 @@ HomeScheduleSnapshot buildHomeScheduleSnapshotFromCachedCourses({
     days: days,
     cache: cache,
     semesterEndDate: semesterEndDate,
+    isExamDate: isExamDate,
   );
 }
 
@@ -177,7 +180,7 @@ HomeScheduleSnapshot mergeHomeScheduleSnapshots({
 HomeScheduleSnapshot reconcileScheduleSources({
   required HomeScheduleSnapshot calendar,
   required HomeScheduleSnapshot routine,
-  required Set<String> enrolledCourseIds,
+  required Set<String> withdrawnCourseIds,
   required DateTime today,
 }) {
   final activeCalendar = HomeScheduleSnapshot(
@@ -188,9 +191,7 @@ HomeScheduleSnapshot reconcileScheduleSources({
         day.dateKey: [
           for (final item in calendar.itemsFor(day))
             if (day.date.isBefore(today) ||
-                item.courseId == null ||
-                (enrolledCourseIds.contains(item.courseId) &&
-                    item.source == ScheduleItemSource.registrar))
+                !withdrawnCourseIds.contains(item.courseId))
               item,
         ],
     },
@@ -233,18 +234,24 @@ HomeScheduleSnapshot buildHomeScheduleSnapshotFromSemesterScheduleCache({
   required List<HomeScheduleDayOption> days,
   required schedule_cache.SemesterScheduleCache cache,
   String? semesterEndDate,
+  bool Function(DateTime)? isExamDate,
 }) {
   final endDate = DateTime.tryParse(semesterEndDate ?? '');
+  final dates = days
+      .map((day) => day.date)
+      .where((date) => endDate == null || !date.isAfter(endDate))
+      .toList(growable: false);
   final resolved = schedule_cache.resolveSemesterScheduleItemsByDateKey(
     cache: cache,
-    dates: days
-        .map((day) => day.date)
-        .where((date) => endDate == null || !date.isAfter(endDate))
-        .toList(growable: false),
+    dates: dates,
+    isExamDate: isExamDate,
   );
   return HomeScheduleSnapshot(
     days: days,
-    hasRoutineData: true,
+    hasRoutineData:
+        isExamDate == null ||
+        dates.any((date) => !isExamDate(date)) ||
+        resolved.values.any((items) => items.isNotEmpty),
     itemsByDateKey: {
       for (final day in days)
         day.dateKey: [
@@ -273,10 +280,10 @@ HomeScheduleSnapshot emptyScheduleSnapshot(List<HomeScheduleDayOption> days) {
   );
 }
 
-const Duration _homeScheduleRemoteRefreshInterval = Duration(hours: 12);
+const Duration scheduleRemoteRefreshInterval = Duration(hours: 12);
 // A brief transport outage must not suppress an otherwise healthy calendar
 // for the next two hours just because routine-derived courses are available.
-const Duration _homeScheduleRemoteRetryBackoff = Duration(minutes: 2);
+const Duration scheduleRemoteRetryBackoff = Duration(minutes: 2);
 bool shouldFetchHomeScheduleRemoteSnapshot({
   required String semesterId,
   required HomeScheduleSnapshot? cachedSnapshot,
@@ -293,14 +300,14 @@ bool shouldFetchHomeScheduleRemoteSnapshot({
   }
   if (refreshState.hasSuccessfulRefresh) {
     return now.difference(refreshState.lastAttemptAt) >=
-        _homeScheduleRemoteRefreshInterval;
+        scheduleRemoteRefreshInterval;
   }
   if (!hasAnyData) {
     return now.difference(refreshState.lastAttemptAt) >=
         const Duration(minutes: 1);
   }
   return now.difference(refreshState.lastAttemptAt) >=
-      _homeScheduleRemoteRetryBackoff;
+      scheduleRemoteRetryBackoff;
 }
 
 bool hasScheduleItems(HomeScheduleSnapshot snapshot) {
@@ -525,8 +532,8 @@ TodayScheduleItem? _mapCalendarEvent(
   String? courseId,
 }) {
   final courseName = event.courseName.trim();
-  final startTime = _normalizeClockText(event.startTime);
-  final endTime = _normalizeClockText(event.endTime);
+  final startTime = normalizeScheduleClock(event.startTime);
+  final endTime = normalizeScheduleClock(event.endTime);
   final location = event.location.trim();
 
   if (courseName.isEmpty && startTime.isEmpty && location.isEmpty) {
@@ -541,20 +548,6 @@ TodayScheduleItem? _mapCalendarEvent(
     location: location,
     endTimeInferred: endTime.isEmpty && startTime.isNotEmpty,
   );
-}
-
-String _normalizeClockText(String raw) {
-  final value = raw.trim();
-  if (value.isEmpty) {
-    return '';
-  }
-
-  final match = RegExp(r'(\d{1,2}:\d{2})').firstMatch(value);
-  if (match != null) {
-    return match.group(1)!;
-  }
-
-  return value;
 }
 
 bool _isSameDay(DateTime left, DateTime right) {

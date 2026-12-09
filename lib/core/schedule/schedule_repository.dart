@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
+
 import '../api/enums.dart';
 import '../api/learning_read_api.dart';
 import '../api/models.dart' as api;
@@ -62,6 +64,8 @@ class ScheduleRepository {
     required List<HomeScheduleDayOption> days,
     required bool fetchRemote,
     required SyncOperation operation,
+    DateTime? refreshRequestedAt,
+    bool fillMissingCurrentTerm = false,
   }) async* {
     const semesterId = calendarCacheScope;
     var displayed = emptyScheduleSnapshot(days);
@@ -72,19 +76,27 @@ class ScheduleRepository {
       semesterId,
       days.first.dateKey,
     );
-    final weekRefreshKey = AppStateKeys.scheduleWeekRefresh(
-      semesterId,
-      days.first.dateKey,
-    );
     try {
+      final lastSaved = await _database.getState(snapshotKey);
+      if (lastSaved != null) {
+        final existing = decodeHomeScheduleSnapshotCachePayload(
+          semesterId: semesterId,
+          days: days,
+          raw: lastSaved,
+        );
+        if (existing != null) {
+          displayed = existing;
+          hasCalendarData = true;
+        }
+      }
       await for (final storedCourses in _database.watchScheduleCourses()) {
         var courses = storedCourses;
         operation.ensureActive();
         final semesters = await _database.getAllSemesters();
         final term = _termForDays(days, semesters);
-        final refreshKey = term == null
-            ? weekRefreshKey
-            : _calendarRanges.refreshKey(term);
+        final range = term == null
+            ? _calendarRanges.weekRange(days)
+            : _calendarRanges.rangeFor(term, days.first.date);
         var withdrawn = {
           for (final semester in semesters)
             semester.id: await _courseCatalog.withdrawnCourseIdsByName(
@@ -95,7 +107,7 @@ class ScheduleRepository {
         final raw = await _database.getState(snapshotKey);
         // Pre-v3 calendar-v2 snapshots were only written after a successful
         // range query, so their request bounds recover authoritative empty days.
-        final cached = raw == null
+        var cached = raw == null
             ? await _legacySnapshot(days, semesters)
             : decodeHomeScheduleSnapshotCachePayload(
                 semesterId: semesterId,
@@ -105,7 +117,7 @@ class ScheduleRepository {
                     .where((day) => term == null || term.contains(day.date))
                     .map((day) => day.dateKey),
               );
-        if (raw != null && cached != null) {
+        if (cached != null) {
           final normalized = encodeHomeScheduleSnapshotCachePayload(
             semesterId: semesterId,
             snapshot: cached,
@@ -113,15 +125,27 @@ class ScheduleRepository {
           if (normalized != raw) {
             await _database.transaction(() async {
               operation.ensureActive();
-              await _database.setState(snapshotKey, normalized);
+              if (await _database.getState(snapshotKey) == raw) {
+                await _database.setState(snapshotKey, normalized);
+              }
               operation.ensureActive();
             });
           }
         }
-        final refreshRaw = await _database.getState(refreshKey);
-        final refreshState = refreshRaw == null
-            ? null
-            : decodeHomeScheduleRemoteRefreshPayload(refreshRaw);
+        final authoritativeDates =
+            cached?.authoritativeDateKeys ?? const <String>{};
+        final covered = days
+            .where((day) => term == null || term.contains(day.date))
+            .every((day) => authoritativeDates.contains(day.dateKey));
+        var refreshState = await _calendarRanges.readRefreshState(
+          range,
+          covered: covered,
+        );
+        if (term != null &&
+            !covered &&
+            refreshState?.hasSuccessfulRefresh == true) {
+          refreshState = null;
+        }
         operation.ensureActive();
 
         var fallback = local;
@@ -130,18 +154,24 @@ class ScheduleRepository {
             : _reconcile(
                 _linkCourses(cached, semesters, courses, withdrawn),
                 fallback,
-                courses,
+                withdrawn,
               );
         hasCalendarData = cached != null || fallback.hasRoutineData;
+        final explicitlyRequested =
+            refreshRequestedAt != null &&
+            (refreshState == null ||
+                refreshState.lastAttemptAt.millisecondsSinceEpoch <
+                    refreshRequestedAt.millisecondsSinceEpoch);
         final shouldRefresh =
             fetchRemote &&
-            shouldFetchHomeScheduleRemoteSnapshot(
-              semesterId: semesterId,
-              cachedSnapshot: cached,
-              localSnapshot: local,
-              refreshState: refreshState,
-              now: _now(),
-            );
+            (explicitlyRequested ||
+                shouldFetchHomeScheduleRemoteSnapshot(
+                  semesterId: semesterId,
+                  cachedSnapshot: cached,
+                  localSnapshot: local,
+                  refreshState: refreshState,
+                  now: _now(),
+                ));
         final previousFailure =
             refreshState?.semesterId == semesterId &&
             refreshState?.hasSuccessfulRefresh == false;
@@ -154,34 +184,73 @@ class ScheduleRepository {
                   ? refreshState?.failure ?? ScheduleFailure.network
                   : null),
         );
-        var refreshedRoutine = false;
-        if (fetchRemote && !routineChecked) {
-          refreshedRoutine = true;
-          routineChecked = true;
-          for (final semester in semesters) {
-            final bounds = academicCalendar.datesFor(semester);
-            if (bounds == null ||
-                !days.any((day) => bounds.contains(day.date))) {
-              continue;
-            }
-            final lastSync = DateTime.tryParse(
-              await _database.getState(
-                    AppStateKeys.courseCatalogUpdatedAt(semester.id),
-                  ) ??
-                  '',
+        final catalogs = fetchRemote && !routineChecked
+            ? await _staleCatalogs(days, semesters)
+            : const <String>[];
+        routineChecked = true;
+        if (!shouldRefresh && catalogs.isEmpty) continue;
+
+        var calendarFailure = previousFailure
+            ? refreshState?.failure ?? ScheduleFailure.network
+            : null;
+        if (shouldRefresh) {
+          operation.ensureActive();
+          yield ScheduleState(
+            snapshot: displayed,
+            hasCalendarData: hasCalendarData,
+            isRefreshing: true,
+          );
+          try {
+            // The shared campus session may be recovering for another date range.
+            // Its HTTP requests own timeouts; abandoning this future would leave
+            // authentication running after the UI had already reported failure.
+            await _calendarRanges.refresh(
+              range,
+              requestedAt: refreshRequestedAt,
             );
-            if (lastSync != null &&
-                _now().difference(lastSync) < const Duration(minutes: 15)) {
-              continue;
-            }
-            yield ScheduleState(
-              snapshot: displayed,
-              hasCalendarData: hasCalendarData,
-              isRefreshing: true,
+            operation.ensureActive();
+            final raw = await _database.getState(snapshotKey);
+            final remote = raw == null
+                ? emptyScheduleSnapshot(days)
+                : decodeHomeScheduleSnapshotCachePayload(
+                        semesterId: semesterId,
+                        days: days,
+                        raw: raw,
+                      ) ??
+                      emptyScheduleSnapshot(days);
+            operation.ensureActive();
+            cached = remote;
+            displayed = _reconcile(
+              _linkCourses(remote, semesters, courses, withdrawn),
+              fallback,
+              withdrawn,
             );
+            hasCalendarData = true;
+            calendarFailure = null;
+            if (fillMissingCurrentTerm &&
+                term != null &&
+                refreshRequestedAt != null &&
+                term.contains(_today())) {
+              _calendarRanges.fillCurrentTerm(term, refreshRequestedAt);
+            }
+          } on SyncCancelled {
+            return;
+          } catch (error) {
+            operation.ensureActive();
+            calendarFailure = _failureFor(error);
+          }
+        }
+        if (catalogs.isNotEmpty) {
+          // Render the registrar result before checking the Learn roster.
+          yield ScheduleState(
+            snapshot: displayed,
+            hasCalendarData: hasCalendarData,
+            isRefreshing: true,
+          );
+          routineFailure = null;
+          for (final semesterId in catalogs) {
             try {
-              await _courseCatalog.refresh(semester.id, operation);
-              routineFailure = null;
+              await _courseCatalog.refresh(semesterId, operation);
             } on SyncCancelled {
               return;
             } catch (error) {
@@ -202,140 +271,16 @@ class ScheduleRepository {
               : _reconcile(
                   _linkCourses(cached, semesters, courses, withdrawn),
                   fallback,
-                  courses,
+                  withdrawn,
                 );
           hasCalendarData = cached != null || fallback.hasRoutineData;
         }
-        if (!shouldRefresh) {
-          if (refreshedRoutine) {
-            yield ScheduleState(
-              snapshot: displayed,
-              hasCalendarData: hasCalendarData,
-              failure:
-                  routineFailure ??
-                  (previousFailure
-                      ? refreshState?.failure ?? ScheduleFailure.network
-                      : null),
-            );
-          }
-          continue;
-        }
-
         operation.ensureActive();
         yield ScheduleState(
           snapshot: displayed,
           hasCalendarData: hasCalendarData,
-          isRefreshing: true,
+          failure: calendarFailure ?? routineFailure,
         );
-        try {
-          // The shared campus session may be recovering for another date range.
-          // Its HTTP requests own timeouts; abandoning this future would leave
-          // authentication running after the UI had already reported failure.
-          HomeScheduleSnapshot remote;
-          if (term != null) {
-            await _calendarRanges.refresh(term);
-            operation.ensureActive();
-            final raw = await _database.getState(snapshotKey);
-            remote = raw == null
-                ? emptyScheduleSnapshot(days)
-                : decodeHomeScheduleSnapshotCachePayload(
-                        semesterId: semesterId,
-                        days: days,
-                        raw: raw,
-                      ) ??
-                      emptyScheduleSnapshot(days);
-          } else {
-            final events = await _apiClient.getCalendar(
-              days.first.dateKey,
-              days.last.dateKey,
-            );
-            remote = buildHomeScheduleSnapshotFromCalendarEvents(
-              days: days,
-              events: events,
-            );
-          }
-          operation.ensureActive();
-          // Match only courses whose semester includes the occurrence date.
-          final linkedRemote = _linkCourses(
-            remote,
-            semesters,
-            courses,
-            withdrawn,
-          );
-          // An empty response may mean this semester is no longer published.
-          // Preserve the last actual snapshot rather than erasing its history.
-          final retained = hasScheduleItems(linkedRemote) || cached == null
-              ? linkedRemote
-              : HomeScheduleSnapshot(
-                  days: days,
-                  itemsByDateKey: _linkCourses(
-                    cached,
-                    semesters,
-                    courses,
-                    withdrawn,
-                  ).itemsByDateKey,
-                  authoritativeDateKeys: {
-                    ...cached.authoritativeDateKeys,
-                    ...linkedRemote.authoritativeDateKeys,
-                  },
-                );
-          final merged = _reconcile(retained, fallback, courses);
-          // Full-term snapshots and freshness belong to the account transfer.
-          // A late view must not overwrite that shared result or timestamp.
-          if (term == null) {
-            await _database.transaction(() async {
-              operation.ensureActive();
-              await _database.setState(
-                snapshotKey,
-                encodeHomeScheduleSnapshotCachePayload(
-                  semesterId: semesterId,
-                  snapshot: retained,
-                ),
-              );
-              await _database.setState(
-                refreshKey,
-                encodeHomeScheduleRemoteRefreshPayload(
-                  HomeScheduleRemoteRefreshState(
-                    semesterId: semesterId,
-                    lastAttemptAt: _now(),
-                    hasSuccessfulRefresh: true,
-                  ),
-                ),
-              );
-              operation.ensureActive();
-            });
-          }
-          operation.ensureActive();
-          displayed = merged;
-          hasCalendarData = true;
-          yield ScheduleState(
-            snapshot: displayed,
-            hasCalendarData: true,
-            failure: routineFailure,
-          );
-        } on SyncCancelled {
-          return;
-        } catch (error) {
-          operation.ensureActive();
-          if (term == null) {
-            await _saveRefreshState(
-              HomeScheduleRemoteRefreshState(
-                semesterId: semesterId,
-                lastAttemptAt: _now(),
-                hasSuccessfulRefresh: false,
-                failure: _failureFor(error),
-              ),
-              operation,
-              refreshKey,
-            );
-          }
-          operation.ensureActive();
-          yield ScheduleState(
-            snapshot: displayed,
-            hasCalendarData: hasCalendarData,
-            failure: _failureFor(error),
-          );
-        }
       }
     } on SyncCancelled {
       return;
@@ -350,13 +295,14 @@ class ScheduleRepository {
   }
 
   Future<void> resetRemoteRefresh(String firstDay) async {
-    await _database.deleteState(
-      AppStateKeys.scheduleWeekRefresh(calendarCacheScope, firstDay),
-    );
     final days = buildHomeScheduleDays(DateTime.parse(firstDay));
     final semesters = await _database.getAllSemesters();
     final term = _termForDays(days, semesters);
-    if (term != null) await _calendarRanges.reset(term);
+    await _calendarRanges.reset(
+      term == null
+          ? _calendarRanges.weekRange(days)
+          : _calendarRanges.rangeFor(term, days.first.date),
+    );
     for (final semester in semesters) {
       final bounds = academicCalendar.datesFor(semester);
       if (bounds != null && days.any((day) => bounds.contains(day.date))) {
@@ -365,6 +311,30 @@ class ScheduleRepository {
         );
       }
     }
+  }
+
+  Future<List<String>> _staleCatalogs(
+    List<HomeScheduleDayOption> days,
+    List<Semester> semesters,
+  ) async {
+    final stale = <String>[];
+    for (final semester in semesters) {
+      final bounds = academicCalendar.datesFor(semester);
+      if (bounds == null || !days.any((day) => bounds.contains(day.date))) {
+        continue;
+      }
+      final lastSync = DateTime.tryParse(
+        await _database.getState(
+              AppStateKeys.courseCatalogUpdatedAt(semester.id),
+            ) ??
+            '',
+      );
+      if (lastSync == null ||
+          _now().difference(lastSync) >= const Duration(minutes: 15)) {
+        stale.add(semester.id);
+      }
+    }
+    return stale;
   }
 
   Future<HomeScheduleSnapshot> _routineSnapshot(
@@ -393,6 +363,7 @@ class ScheduleRepository {
         courses: enrolled,
         semesterStartDate: bounds.start,
         semesterEndDate: bounds.end,
+        isExamDate: bounds.isExamDate,
       );
       final unassigned = <UnscheduledCourse>[];
       for (final course in enrolled) {
@@ -417,7 +388,7 @@ class ScheduleRepository {
         fallback: HomeScheduleSnapshot(
           days: days,
           itemsByDateKey: routine.itemsByDateKey,
-          hasRoutineData: true,
+          hasRoutineData: routine.hasRoutineData,
           unscheduledCourses: unassigned,
         ),
       );
@@ -428,15 +399,21 @@ class ScheduleRepository {
   HomeScheduleSnapshot _reconcile(
     HomeScheduleSnapshot calendar,
     HomeScheduleSnapshot routine,
-    List<Course> courses,
+    Map<String, Map<String, String>> withdrawn,
   ) {
-    final now = _now();
     return reconcileScheduleSources(
       calendar: calendar,
       routine: routine,
-      enrolledCourseIds: courses.map((course) => course.id).toSet(),
-      today: DateTime(now.year, now.month, now.day),
+      withdrawnCourseIds: {
+        for (final semester in withdrawn.values) ...semester.values,
+      },
+      today: _today(),
     );
+  }
+
+  DateTime _today() {
+    final now = _now();
+    return DateTime(now.year, now.month, now.day);
   }
 
   HomeScheduleSnapshot _linkCourses(
@@ -501,23 +478,16 @@ class ScheduleRepository {
     return result;
   }
 
-  Future<void> _saveRefreshState(
-    HomeScheduleRemoteRefreshState state,
-    SyncOperation operation,
-    String key,
-  ) {
-    return _database.transaction(() async {
-      operation.ensureActive();
-      await _database.setState(
-        key,
-        encodeHomeScheduleRemoteRefreshPayload(state),
-      );
-      operation.ensureActive();
-    });
-  }
-
   ScheduleFailure _failureFor(Object error) {
     if (error is TimeoutException) return ScheduleFailure.timeout;
+    if (error is DioException &&
+        const {
+          DioExceptionType.connectionTimeout,
+          DioExceptionType.sendTimeout,
+          DioExceptionType.receiveTimeout,
+        }.contains(error.type)) {
+      return ScheduleFailure.timeout;
+    }
     if (error is RegistrarException) {
       return switch (error.failure) {
         RegistrarFailure.identityVerification =>

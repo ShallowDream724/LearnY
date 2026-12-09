@@ -39,6 +39,7 @@ class SemesterScheduleMeeting {
     required this.location,
     required this.activeWeeks,
     required this.usesTeachingBlockClock,
+    this.hasBoundedWeeks = true,
   });
 
   final int dayOfWeek;
@@ -46,8 +47,10 @@ class SemesterScheduleMeeting {
   final String location;
   final Set<int>? activeWeeks;
   final bool usesTeachingBlockClock;
+  final bool hasBoundedWeeks;
 
-  bool matchesWeek(int weekNumber) {
+  bool matchesWeek(int weekNumber, {bool isExamDate = false}) {
+    if (isExamDate && !hasBoundedWeeks) return false;
     final weeks = activeWeeks;
     return weeks == null || weeks.contains(weekNumber);
   }
@@ -124,6 +127,7 @@ Map<String, List<ResolvedSemesterScheduleItem>>
 resolveSemesterScheduleItemsByDateKey({
   required SemesterScheduleCache cache,
   required List<DateTime> dates,
+  bool Function(DateTime)? isExamDate,
 }) {
   final semesterStart = parseDateOnly(cache.semesterStartDate);
   if (semesterStart == null) {
@@ -140,6 +144,7 @@ resolveSemesterScheduleItemsByDateKey({
         date: date,
         key: DateFormat('yyyy-MM-dd').format(date),
         week: teachingWeekNumber(date: date, semesterStart: semesterStart),
+        isExamDate: isExamDate?.call(date) ?? false,
       ),
   ];
   final occurrencesByDateKey = <String, List<_ScheduledOccurrence>>{
@@ -154,7 +159,7 @@ resolveSemesterScheduleItemsByDateKey({
 
       for (final meeting in course.meetings) {
         if (meeting.dayOfWeek != day.date.weekday ||
-            !meeting.matchesWeek(weekNumber)) {
+            !meeting.matchesWeek(weekNumber, isExamDate: day.isExamDate)) {
           continue;
         }
 
@@ -288,13 +293,19 @@ SemesterScheduleMeeting? _parseCourseMeeting(String raw) {
     final periods = _parsePeriods(chineseMatch.group(4)!);
     final prefixWeeks = chineseMatch.group(1);
     final suffixWeeks = chineseMatch.group(6);
-    final weeks = _parseWeeks(prefixWeeks ?? suffixWeeks ?? '全周');
+    final parsed = _parseWeeks(prefixWeeks ?? suffixWeeks ?? '全周');
+    final weeks = parsed.weeks;
+    var hasBoundedWeeks = parsed.bounded;
     if (prefixWeeks != null && suffixWeeks != null) {
-      weeks.removeWhere((week) => !_parseWeeks(suffixWeeks).contains(week));
+      final suffix = _parseWeeks(suffixWeeks);
+      weeks.retainAll(suffix.weeks);
+      hasBoundedWeeks = hasBoundedWeeks || suffix.bounded;
     }
     final prefixModifier = chineseMatch.group(2);
     if (prefixModifier != null) {
-      weeks.removeWhere((week) => !_parseWeeks(prefixModifier).contains(week));
+      final modifier = _parseWeeks(prefixModifier);
+      weeks.retainAll(modifier.weeks);
+      hasBoundedWeeks = hasBoundedWeeks || modifier.bounded;
     }
     final location = (chineseMatch.group(7) ?? '').trim();
     final blockClock = chineseMatch.group(5) != '小';
@@ -312,6 +323,7 @@ SemesterScheduleMeeting? _parseCourseMeeting(String raw) {
       location: location,
       activeWeeks: weeks.length >= _fullWeekCount ? null : weeks,
       usesTeachingBlockClock: blockClock,
+      hasBoundedWeeks: hasBoundedWeeks,
     );
   }
 
@@ -325,7 +337,8 @@ SemesterScheduleMeeting? _parseCourseMeeting(String raw) {
 
   final dayOfWeek = _parseEnglishWeekday(englishMatch.group(2)!);
   final periods = _parsePeriods(englishMatch.group(1)!);
-  final weeks = _parseWeeks(englishMatch.group(3)!);
+  final parsed = _parseWeeks(englishMatch.group(3)!);
+  final weeks = parsed.weeks;
   final location = (englishMatch.group(4) ?? '').trim();
 
   if (dayOfWeek == null ||
@@ -341,6 +354,7 @@ SemesterScheduleMeeting? _parseCourseMeeting(String raw) {
     location: location,
     activeWeeks: weeks.length >= _fullWeekCount ? null : weeks,
     usesTeachingBlockClock: true,
+    hasBoundedWeeks: parsed.bounded,
   );
 }
 
@@ -403,7 +417,7 @@ List<int> _parsePeriods(String raw) {
   return sorted;
 }
 
-Set<int> _parseWeeks(String raw) {
+({Set<int> weeks, bool bounded}) _parseWeeks(String raw) {
   final value = raw.replaceAll(RegExp(r'[\s()]'), '');
   final normalized = value.toLowerCase();
   final oddOnly = value.contains('单') || normalized.contains('odd');
@@ -419,6 +433,7 @@ Set<int> _parseWeeks(String raw) {
     value,
     prefix: '前',
   );
+  var hasNumericWeeks = frontHalfWeekCount != null;
   if (frontHalfWeekCount != null) {
     weeks.addAll({
       for (var week = 1; week <= frontHalfWeekCount; week += 1) week,
@@ -458,7 +473,10 @@ Set<int> _parseWeeks(String raw) {
     if (rangeMatch != null) {
       final start = int.parse(rangeMatch.group(1)!);
       final end = int.parse(rangeMatch.group(2)!);
-      if (start < 1 || end > _fullWeekCount || start > end) return {};
+      if (start < 1 || end > _fullWeekCount || start > end) {
+        return (weeks: {}, bounded: false);
+      }
+      hasNumericWeeks = true;
       for (var week = start; week <= end; week += 1) {
         weeks.add(week);
       }
@@ -468,10 +486,13 @@ Set<int> _parseWeeks(String raw) {
     final singleMatch = RegExp(r'^(\d+)(?:周)?$').firstMatch(cleaned);
     if (singleMatch != null) {
       final week = int.parse(singleMatch.group(1)!);
-      if (week < 1 || week > _fullWeekCount) return {};
+      if (week < 1 || week > _fullWeekCount) {
+        return (weeks: {}, bounded: false);
+      }
+      hasNumericWeeks = true;
       weeks.add(week);
     } else {
-      return {};
+      return (weeks: {}, bounded: false);
     }
   }
 
@@ -486,7 +507,10 @@ Set<int> _parseWeeks(String raw) {
     weeks.removeWhere((week) => week.isOdd);
   }
 
-  return weeks;
+  return (
+    weeks: weeks,
+    bounded: hasNumericWeeks && !isAllWeeks && trailingWeekStart == null,
+  );
 }
 
 Set<int> _fullWeekSet() => {

@@ -60,6 +60,15 @@ class AcademicCalendarCatalog {
       if (end.isBefore(start) || end.difference(start).inDays > 366) {
         throw FormatException('Invalid semester range: $id');
       }
+      if (value['examStart'] != null || value['examEnd'] != null) {
+        final examStart = _date(value['examStart']);
+        final examEnd = _date(value['examEnd']);
+        if (examStart.isBefore(start) ||
+            examEnd.isAfter(end) ||
+            examEnd.isBefore(examStart)) {
+          throw FormatException('Invalid exam range: $id');
+        }
+      }
       final uri = Uri.tryParse(value['source'] as String? ?? '');
       if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
         throw FormatException('Calendar source must be an HTTPS URL: $id');
@@ -69,6 +78,8 @@ class AcademicCalendarCatalog {
           id: id,
           start: value['start'],
           end: value['end'],
+          examStart: value['examStart'],
+          examEnd: value['examEnd'],
         ),
         audience: audience,
         source: uri,

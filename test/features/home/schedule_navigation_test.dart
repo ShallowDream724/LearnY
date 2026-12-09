@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:learn_y/core/api/models.dart' as api;
 import 'package:learn_y/core/schedule/schedule_models.dart';
+import 'package:learn_y/core/schedule/schedule_projection.dart';
+import 'package:learn_y/core/semester/semester_repository.dart';
+import 'package:learn_y/features/home/providers/home_schedule_provider.dart';
 import 'package:learn_y/features/home/widgets/schedule_browser.dart';
 import 'package:learn_y/features/home/widgets/schedule_dialog.dart';
 import 'package:learn_y/features/home/widgets/weekly_timetable.dart';
@@ -18,6 +24,7 @@ Future<void> pumpScheduleFixture(
   ValueChanged<String>? onOpen,
   ValueChanged<DateTime>? onDate,
   ScheduleFailure? failure,
+  HomeScheduleSnapshot Function(DateTime)? snapshotBuilder,
 }) async {
   await tester.pumpWidget(const SizedBox());
   tester.view.devicePixelRatio = 1;
@@ -39,6 +46,7 @@ Future<void> pumpScheduleFixture(
             padding: const EdgeInsets.all(16),
             child: ScheduleFixture(
               counts: counts,
+              snapshotBuilder: snapshotBuilder,
               onOpen: onOpen,
               onDate: onDate,
               failure: failure,
@@ -180,22 +188,132 @@ void main() {
     },
   );
 
-  testWidgets(
-    'weekends with classes remain visible and empty weekends can be restored',
-    (tester) async {
-      resetView(tester);
-      await pumpScheduleFixture(tester, counts: const [1, 0, 0, 0, 0, 1, 0]);
-      await tester.tap(find.byTooltip('查看整周课表'));
-      await tester.pumpAndSettle();
-      expect(find.text('周六'), findsOneWidget);
-      expect(find.text('周日'), findsNothing);
+  testWidgets('a Saturday class reveals both weekend columns', (tester) async {
+    resetView(tester);
+    await pumpScheduleFixture(tester, counts: const [1, 0, 0, 0, 0, 1, 0]);
+    await tester.tap(find.byTooltip('查看整周课表'));
+    await tester.pumpAndSettle();
+    expect(find.text('周六'), findsOneWidget);
+    expect(find.text('周日'), findsOneWidget);
+  });
+
+  testWidgets('weekend columns follow the viewed week and display option', (
+    tester,
+  ) async {
+    final nextWeek = scheduleToday.add(const Duration(days: 7));
+    final updates = StreamController<ScheduleState>.broadcast();
+    addTearDown(updates.close);
+    ScheduleState state(
+      DateTime week, [
+      List<api.CalendarEvent> events = const [],
+    ]) => ScheduleState(
+      snapshot: buildHomeScheduleSnapshotFromCalendarEvents(
+        days: buildHomeScheduleDays(week),
+        events: events,
+      ),
+      hasCalendarData: true,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        semesterCatalogProvider.overrideWith((ref) => Stream.value(const [])),
+        homeScheduleTodayProvider.overrideWithValue(scheduleToday),
+        scheduleWeekProvider.overrideWith((ref, week) {
+          if (week == scheduleToday) return updates.stream;
+          return Stream.value(
+            state(week, const [
+              api.CalendarEvent(
+                date: '20260920',
+                courseName: '周日考试',
+                startTime: '09:30',
+                endTime: '11:00',
+                location: '考场 A',
+                status: '',
+              ),
+            ]),
+          );
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    final adjacentWeek = container.listen(
+      scheduleWeekProvider(nextWeek),
+      (_, _) {},
+    );
+    addTearDown(adjacentWeek.close);
+    final currentWeek = container.listen(
+      scheduleWeekProvider(scheduleToday),
+      (_, _) {},
+    );
+    addTearDown(currentWeek.close);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: ScheduleDialog(
+            initialDate: scheduleToday,
+            onOpenCourse: (_) {},
+          ),
+        ),
+      ),
+    );
+    final table = find.byType(WeeklyTimetable);
+    final saturday = find.descendant(of: table, matching: find.text('周六'));
+    final sunday = find.descendant(of: table, matching: find.text('周日'));
+    void expectWeekendColumns(bool visible) {
+      expect(saturday, visible ? findsOneWidget : findsNothing);
+      expect(sunday, visible ? findsOneWidget : findsNothing);
+    }
+
+    updates.add(state(scheduleToday));
+    await tester.pumpAndSettle();
+    expect(adjacentWeek.read().hasValue, isTrue);
+    expectWeekendColumns(false);
+
+    updates.add(
+      state(scheduleToday, const [
+        api.CalendarEvent(
+          date: '20260913',
+          courseName: '时间未公布的活动',
+          startTime: '',
+          endTime: '',
+          location: '',
+          status: '',
+        ),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expectWeekendColumns(true);
+    expect(find.text('2026-09-13 · 时间待定'), findsOneWidget);
+
+    updates.add(state(scheduleToday));
+    await tester.pumpAndSettle();
+    expectWeekendColumns(false);
+
+    final option = find.byType(CheckedPopupMenuItem<String>);
+    Future<void> toggleWeekendOption({required bool checked}) async {
       await tester.tap(find.byTooltip('课表显示选项'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(CheckedPopupMenuItem<String>));
+      expect(
+        tester.widget<CheckedPopupMenuItem<String>>(option).checked,
+        checked,
+      );
+      await tester.tap(option);
       await tester.pumpAndSettle();
-      expect(find.text('周日'), findsOneWidget);
-    },
-  );
+    }
+
+    await toggleWeekendOption(checked: false);
+    expectWeekendColumns(true);
+    await tester.tap(find.byTooltip('下一周'));
+    await tester.pumpAndSettle();
+    await toggleWeekendOption(checked: true);
+    expectWeekendColumns(true);
+    expect(find.text('周日考试'), findsOneWidget);
+    await tester.tap(find.byTooltip('上一周'));
+    await tester.pumpAndSettle();
+    expectWeekendColumns(false);
+  });
 
   testWidgets(
     'date picker and keyboard move weeks and today restores the current week',
@@ -218,6 +336,26 @@ void main() {
       expect(find.textContaining('2026年 9/7 - 9/13'), findsOneWidget);
     },
   );
+
+  testWidgets('offline confirmed empty dates keep their day and week views', (
+    tester,
+  ) async {
+    resetView(tester);
+    await pumpScheduleFixture(
+      tester,
+      failure: ScheduleFailure.network,
+      snapshotBuilder: (week) => buildHomeScheduleSnapshotFromCalendarEvents(
+        days: buildHomeScheduleDays(week, today: scheduleToday),
+        events: const [],
+      ),
+    );
+    expect(find.text('上次同步时当天没有教务安排'), findsOneWidget);
+    await tester.tap(find.byTooltip('查看整周课表'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WeeklyTimetable), findsWidgets);
+    expect(find.text('本周没有课'), findsWidgets);
+    expect(find.textContaining('显示上次课表'), findsWidgets);
+  });
 
   testWidgets('settled errors never claim no classes or keep spinning', (
     tester,

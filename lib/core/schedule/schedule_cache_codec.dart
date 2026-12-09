@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import 'schedule_clock.dart';
 import 'schedule_models.dart';
 
 const int _homeScheduleCacheVersion = 3;
@@ -125,8 +126,12 @@ HomeScheduleSnapshot? decodeHomeScheduleSnapshotCachePayload({
             (item) => TodayScheduleItem(
               courseId: item['courseId'] as String?,
               courseName: item['courseName']?.toString() ?? '',
-              startTime: item['startTime']?.toString() ?? '',
-              endTime: item['endTime']?.toString() ?? '',
+              startTime: normalizeScheduleClock(
+                item['startTime']?.toString() ?? '',
+              ),
+              endTime: normalizeScheduleClock(
+                item['endTime']?.toString() ?? '',
+              ),
               location: item['location']?.toString() ?? '',
               source:
                   ScheduleItemSource.values

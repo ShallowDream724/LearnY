@@ -22,10 +22,48 @@ void main() {
     );
 
     expect(undergraduate.supplement, hasLength(6));
-    expect(undergraduate.datesFor(autumn)?.start, '2026-09-14');
-    expect(undergraduate.datesFor(autumn)?.end, '2027-01-17');
+    final term = undergraduate.datesFor(autumn)!;
+    expect(term.start, '2026-09-14');
+    expect(term.end, '2027-01-17');
+    expect(term.isExamDate(DateTime(2027, 1, 3)), isFalse);
+    expect(term.isExamDate(DateTime(2027, 1, 4)), isTrue);
+    expect(term.isExamDate(DateTime(2027, 1, 17, 23, 59)), isTrue);
+    expect(term.isExamDate(DateTime(2027, 1, 18)), isFalse);
+    expect(term.weekNumberForWeek(DateTime(2027, 1, 4)), 17);
+    expect(term.weekNumberForWeek(DateTime(2027, 1, 11)), 18);
+    expect(term.hasExamWeek(DateTime(2027, 1, 17)), isTrue);
+    for (final other in undergraduate.supplement.where(
+      (item) => item.id != term.id,
+    )) {
+      expect(other.hasExamWeek(DateTime.parse(other.end)), isFalse);
+    }
     expect(graduate.datesFor(autumn), isNull);
   });
+
+  test(
+    'catalog requires the exam range to be complete and within the term',
+    () {
+      final entry = _entry(
+        id: '2025-2026-1',
+        start: '2025-09-15',
+        end: '2026-01-18',
+      );
+      for (final range in [
+        {'examStart': '2026-01-05'},
+        {'examStart': '2026-01-05', 'examEnd': '2026-01-19'},
+        {'examStart': '2026-01-06', 'examEnd': '2026-01-05'},
+      ]) {
+        expect(
+          () => AcademicCalendarCatalog.parse(
+            _catalog([
+              {...entry, ...range},
+            ]),
+          ),
+          throwsFormatException,
+        );
+      }
+    },
+  );
 
   test('catalog rejects duplicate, invalid and overlapping entries', () {
     final first = _entry(

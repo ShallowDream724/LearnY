@@ -49,3 +49,10 @@ final currentSemesterIdProvider = StateProvider<String?>((ref) {
 
 /// Invalidates in-flight account work before login/logout changes persisted data.
 final dataSessionEpochProvider = StateProvider<int>((ref) => 0);
+
+/// Time the app most recently entered the foreground, including cold start.
+final appForegroundOpenedAtProvider = StateProvider<DateTime>(
+  (ref) => DateTime.fromMillisecondsSinceEpoch(
+    DateTime.now().millisecondsSinceEpoch,
+  ),
+);

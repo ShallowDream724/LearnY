@@ -23,12 +23,14 @@ class LearnYApp extends ConsumerStatefulWidget {
 class _LearnYAppState extends ConsumerState<LearnYApp>
     with WidgetsBindingObserver {
   late final GoRouter _router;
+  bool _wasBackgrounded = false;
 
   @override
   void initState() {
     super.initState();
     AppFont.registerLicense();
     WidgetsBinding.instance.addObserver(this);
+    ref.read(appForegroundOpenedAtProvider);
     ref.read(appSessionCoordinatorProvider);
     unawaited(ref.read(appUpdateInfoProvider.future));
     unawaited(AppOrientation.restoreDefault());
@@ -45,6 +47,23 @@ class _LearnYAppState extends ConsumerState<LearnYApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ref.read(appSessionCoordinatorProvider).handleLifecycleStateChanged(state);
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        _wasBackgrounded = true;
+      case AppLifecycleState.resumed:
+        if (_wasBackgrounded) {
+          _wasBackgrounded = false;
+          ref
+              .read(appForegroundOpenedAtProvider.notifier)
+              .state = DateTime.fromMillisecondsSinceEpoch(
+            DateTime.now().millisecondsSinceEpoch,
+          );
+        }
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
   }
 
   @override

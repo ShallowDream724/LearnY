@@ -103,10 +103,11 @@ final scheduleWeekProvider = StreamProvider.autoDispose
     .family<ScheduleState, DateTime>((ref, weekStart) {
       final access = ref.watch(
         authProvider.select(
-          (auth) => (auth.canAccessCachedData, auth.isLoggedIn),
+          (auth) => (auth.canAccessCachedData, !auth.requiresReauthentication),
         ),
       );
       ref.watch(dataSessionEpochProvider);
+      final openedAt = ref.watch(appForegroundOpenedAtProvider);
       final days = buildHomeScheduleDays(
         weekStart,
         today: ref.watch(homeScheduleTodayProvider),
@@ -125,7 +126,14 @@ final scheduleWeekProvider = StreamProvider.autoDispose
       }
       return ref
           .watch(scheduleRepositoryProvider)
-          .watch(days: days, fetchRemote: access.$2, operation: operation)
+          .watch(
+            days: days,
+            fetchRemote: access.$1,
+            operation: operation,
+            refreshRequestedAt: openedAt,
+            fillMissingCurrentTerm:
+                weekStart == ref.read(homeScheduleWeekStartProvider),
+          )
           .map((state) {
             retry?.cancel();
             // Mounted views recover transient failures; genuine identity
@@ -179,7 +187,7 @@ final scheduleWeekActionsProvider = Provider.autoDispose
         }
       });
       final expectRemote = ref.watch(
-        authProvider.select((auth) => auth.isLoggedIn),
+        authProvider.select((auth) => auth.canAccessCachedData),
       );
       final stateProvider = scheduleWeekProvider(weekStart);
       ref.listen(stateProvider, (_, next) {
@@ -220,7 +228,7 @@ final scheduleWeekActionsProvider = Provider.autoDispose
     });
 
 class HomeScheduleActions {
-  const HomeScheduleActions({
+  HomeScheduleActions({
     required this.repository,
     required this.firstDay,
     required this.refreshProvider,
@@ -231,8 +239,13 @@ class HomeScheduleActions {
   final String firstDay;
   final Future<ScheduleState> Function() refreshProvider;
   final void Function() invalidate;
+  Future<bool>? _active;
 
-  Future<bool> refresh() async {
+  Future<bool> refresh() => _active ??= _refresh().whenComplete(() {
+    _active = null;
+  });
+
+  Future<bool> _refresh() async {
     try {
       await repository.resetRemoteRefresh(firstDay);
       final state = await refreshProvider();
@@ -280,15 +293,10 @@ class HomeRefreshActions {
   }
 
   Future<HomeRefreshResult> _refresh() async {
-    final syncState = await refreshContent();
-    if (!isCurrent()) {
-      return HomeRefreshResult(
-        syncState: syncState,
-        scheduleRefreshed: false,
-        isCurrent: false,
-      );
-    }
-    final scheduleRefreshed = await refreshSchedule();
+    final (syncState, scheduleRefreshed) = await (
+      refreshContent(),
+      refreshSchedule(),
+    ).wait;
     return HomeRefreshResult(
       syncState: syncState,
       scheduleRefreshed: scheduleRefreshed,

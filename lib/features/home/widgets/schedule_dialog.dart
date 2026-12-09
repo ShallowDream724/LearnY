@@ -53,7 +53,7 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
   DateTime get _week => scheduleWeekStart(_focusDate);
   String? _semesterId;
   bool _navigating = false;
-  bool _showWeekends = false;
+  bool _alwaysShowWeekends = false;
 
   AcademicTermDates? get _term {
     final navigation = ref.read(scheduleSemesterNavigationProvider);
@@ -300,13 +300,15 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
                         tooltip: '课表显示选项',
                         onSelected: (value) {
                           if (value == 'weekends') {
-                            setState(() => _showWeekends = !_showWeekends);
+                            setState(
+                              () => _alwaysShowWeekends = !_alwaysShowWeekends,
+                            );
                           }
                         },
                         itemBuilder: (_) => [
                           CheckedPopupMenuItem(
                             value: 'weekends',
-                            checked: _showWeekends,
+                            checked: _alwaysShowWeekends,
                             child: const Text('始终显示周末'),
                           ),
                         ],
@@ -336,6 +338,7 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
                           onPressed: _pickDate,
                           child: ScheduleWeekHeading(
                             weekNumber: term?.weekNumberForWeek(_week),
+                            isExamWeek: term?.hasExamWeek(_week) ?? false,
                             dateLabel: label,
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -367,7 +370,7 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
                     itemBuilder: (_, week) => _ScheduleWeekPage(
                       week: week,
                       term: term,
-                      showWeekends: _showWeekends,
+                      alwaysShowWeekends: _alwaysShowWeekends,
                       onOpenItem: _openItem,
                       onOpenCourse: (id) {
                         Navigator.pop(context);
@@ -393,13 +396,13 @@ class _ChangeWeekIntent extends Intent {
 class _ScheduleWeekPage extends ConsumerWidget {
   const _ScheduleWeekPage({
     required this.week,
-    required this.showWeekends,
+    required this.alwaysShowWeekends,
     required this.onOpenItem,
     required this.onOpenCourse,
     this.term,
   });
   final DateTime week;
-  final bool showWeekends;
+  final bool alwaysShowWeekends;
   final ValueChanged<TodayScheduleItem> onOpenItem;
   final ValueChanged<String> onOpenCourse;
   final AcademicTermDates? term;
@@ -414,6 +417,12 @@ class _ScheduleWeekPage extends ConsumerWidget {
         : HomeScheduleSnapshot(
             days: rawSnapshot.days,
             hasRoutineData: rawSnapshot.hasRoutineData,
+            authoritativeDateKeys: {
+              for (final day in rawSnapshot.days)
+                if (term!.contains(day.date) &&
+                    rawSnapshot.authoritativeDateKeys.contains(day.dateKey))
+                  day.dateKey,
+            },
             unscheduledCourses: rawSnapshot.unscheduledCourses
                 .where(
                   (course) =>
@@ -432,10 +441,20 @@ class _ScheduleWeekPage extends ConsumerWidget {
         state?.failure ?? (async.hasError ? ScheduleFailure.storage : null);
     final loading = async.isLoading || (state?.isRefreshing ?? false);
     final hasItems = hasScheduleItems(snapshot);
-    final usable = hasItems || snapshot.hasRoutineData;
-    final message = failure != null && !usable
-        ? scheduleFailureLabel(failure)
-        : loading && !hasItems
+    final visibleDays = snapshot.days.where(
+      (day) => term?.contains(day.date) ?? true,
+    );
+    final hasCachedWeek =
+        visibleDays.isNotEmpty &&
+        visibleDays.every(
+          (day) => snapshot.authoritativeDateKeys.contains(day.dateKey),
+        );
+    final usable = hasItems || snapshot.hasRoutineData || hasCachedWeek;
+    final message = failure != null
+        ? hasCachedWeek
+              ? '显示上次课表 · ${scheduleFailureLabel(failure)}'
+              : scheduleFailureLabel(failure)
+        : loading && !usable
         ? '正在加载课表'
         : !(state?.hasCalendarData ?? false) && !hasItems
         ? '暂无课表缓存'
@@ -467,11 +486,12 @@ class _ScheduleWeekPage extends ConsumerWidget {
             ),
           ),
         Expanded(
-          child: message != null && !hasItems
+          child: message != null && !usable
               ? const SizedBox.expand()
               : WeeklyTimetable(
                   snapshot: snapshot,
-                  showEmptyWeekends: showWeekends,
+                  isExamWeek: term?.hasExamWeek(week) ?? false,
+                  alwaysShowWeekends: alwaysShowWeekends,
                   onOpenItem: onOpenItem,
                 ),
         ),

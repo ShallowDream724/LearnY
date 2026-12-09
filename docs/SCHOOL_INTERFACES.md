@@ -46,7 +46,9 @@ Learn 恢复先尝试身份 Cookie，再使用用户保存的凭据；恢复后�
 | 教务日历 | GET `https://zhjw.cic.tsinghua.edu.cn/jxmh_out.do` | `m=bks_jxrl_all`、`p_start_date/p_end_date=YYYYMMDD`、`jsoncallback`；JSONP 数组含 `nq,nr,kssj,jssj,dd,fl`。研究生变体为 `yjs_jxrl_all` |
 | 个人信息 | GET 课程主页，由 `getUserInfo` 解析 HTML | 实际用于个人页与登录接入；与学生列表一起复用 Learn 认证 |
 
-2026-09-12 使用生产客户端请求 2026-09-14 至 2027-01-17，获得 **75 条**教务事件，后续周事件延续到 12 月 31 日。请求整学期有效；并不代表用户每周都应有课，也不代表已发布全部考试。已知教学范围一次获取后按周缓存，同学期翻周共享请求；未知／跨多个学期的日期窗口保留按绝对周查询。
+2026-09-12 使用生产客户端请求 2026-09-14 至 2027-01-17，获得 **75 条**教务事件，后续周事件延续到 12 月 31 日。常规浏览先查询可见周所在的最多三周，结果分周缓存，同组翻周共享请求。当前学期的未缓存范围按组顺序补齐。未知或跨多个学期的日期窗口按绝对周查询。
+
+[THUInfo 的本科教务日历读取](https://github.com/thu-info-community/thu-info-app/blob/26941044d708e4db2ea1a34e5828ff9bae2dbcbd/packages/thu-info-lib/src/models/schedule/schedule.ts#L231-L260) 使用同一 `bks_jxrl_all` 接口，并转换 `kssj`、`jssj` 的全角冒号。LearnY 在事件投影和旧缓存读取时统一为 `HH:mm`，兼容一位小时。该源码用于确认时间兼容方式，`fl` 的分类语义与个人考试安排仍待通过实际教务数据核对。
 
 应用按成功请求的日期范围保存教务覆盖，而非仅记录返回事件所在日。范围内空日、空周均禁止叠加网络学堂排课推算，以保留放假和调课结果；后续离线不撤销覆盖。只有尚未成功取得教务范围的日期可以退化到排课推算。完整的缓存兼容与历史保护规则见 [SCHEDULE_DESIGN.md](SCHEDULE_DESIGN.md)。
 

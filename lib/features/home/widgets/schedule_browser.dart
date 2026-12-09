@@ -10,7 +10,7 @@ import '../../../core/design/typography.dart';
 import '../../../core/design/app_surfaces.dart';
 import '../../../core/schedule/schedule_models.dart';
 import '../../../core/schedule/schedule_projection.dart';
-import '../../../core/semester/teaching_week.dart';
+import '../../../core/semester/academic_calendar.dart';
 import 'schedule_status.dart';
 import 'schedule_pager.dart';
 import 'schedule_week_heading.dart';
@@ -29,8 +29,7 @@ class ScheduleBrowser extends StatefulWidget {
     this.isLoading = false,
     this.hasCalendarData = true,
     this.failure,
-    this.firstDate,
-    this.lastDate,
+    this.term,
     this.onBoundary,
   });
 
@@ -44,9 +43,11 @@ class ScheduleBrowser extends StatefulWidget {
   final bool isLoading;
   final bool hasCalendarData;
   final ScheduleFailure? failure;
-  final DateTime? firstDate;
-  final DateTime? lastDate;
+  final AcademicTermDates? term;
   final ValueChanged<int>? onBoundary;
+
+  DateTime? get firstDate => DateTime.tryParse(term?.start ?? '');
+  DateTime? get lastDate => DateTime.tryParse(term?.end ?? '');
 
   @override
   State<ScheduleBrowser> createState() => _ScheduleBrowserState();
@@ -130,14 +131,8 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
                   fontSize: desktopControls ? 18 : 16,
                 );
                 final titleHeading = ScheduleWeekHeading(
-                  weekNumber:
-                      widget.firstDate == null || widget.lastDate == null
-                      ? null
-                      : teachingWeekNumber(
-                          date: day.date,
-                          semesterStart: widget.firstDate!,
-                          semesterEnd: widget.lastDate,
-                        ),
+                  weekNumber: widget.term?.weekNumberFor(day.date),
+                  isExamWeek: widget.term?.isExamDate(day.date) ?? false,
                   dateLabel: '${day.weekdayLabel} · $dateLabel',
                   style: titleStyle,
                 );
@@ -298,14 +293,21 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
                             ).single;
                             final entries = widget.snapshot.itemsFor(date);
                             if (entries.isEmpty) {
-                              final text =
-                                  widget.failure != null &&
-                                      !widget.snapshot.hasRoutineData
+                              final cachedDay = widget
+                                  .snapshot
+                                  .authoritativeDateKeys
+                                  .contains(date.dateKey);
+                              final text = widget.failure != null && cachedDay
+                                  ? '上次同步时当天没有教务安排'
+                                  : widget.failure != null &&
+                                        !widget.snapshot.hasRoutineData
                                   ? scheduleFailureLabel(widget.failure!)
                                   : widget.isLoading && !widget.hasCalendarData
                                   ? '正在加载课表'
                                   : !widget.hasCalendarData
                                   ? '暂无课表缓存'
+                                  : widget.term?.isExamDate(date.date) == true
+                                  ? '当天暂无教务安排'
                                   : date.isToday
                                   ? '今天没有课'
                                   : '${date.shortDateLabel} 没有课';
@@ -366,7 +368,7 @@ class _ScheduleBrowserState extends State<ScheduleBrowser> {
                           children: [
                             Expanded(
                               child: Text(
-                                scheduleFailureLabel(widget.failure!),
+                                '显示上次课表 · ${scheduleFailureLabel(widget.failure!)}',
                                 style: AppTypography.bodySmall.copyWith(
                                   color: c.subtitle,
                                 ),

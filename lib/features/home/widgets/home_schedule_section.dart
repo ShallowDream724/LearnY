@@ -117,8 +117,12 @@ class _HomeTodayScheduleSectionState
         navigation.datesFor(ref.watch(currentSemesterIdProvider)) ??
         navigation.termOn(selected);
     final days = ref.watch(homeScheduleVisibleDaysProvider);
-    final asyncState = ref.watch(homeScheduleProvider).unwrapPrevious();
-    final state = asyncState.valueOrNull;
+    final asyncState = ref.watch(homeScheduleProvider);
+    // A manual refresh is still this account and week. Dependency changes
+    // (including a new account) must wait for that scope's own first snapshot.
+    final state = asyncState.isRefreshing
+        ? asyncState.valueOrNull
+        : asyncState.unwrapPrevious().valueOrNull;
     final current = state?.snapshot.days.first.dateKey == days.first.dateKey
         ? state
         : null;
@@ -130,8 +134,7 @@ class _HomeTodayScheduleSectionState
         today: today,
         selectedDate: selected,
         onDateSelected: _navigate,
-        firstDate: term == null ? null : DateTime.parse(term.start),
-        lastDate: term == null ? null : DateTime.parse(term.end),
+        term: term,
         onBoundary: (direction) => _navigate(selected, boundary: direction),
         snapshot: current?.snapshot ?? emptyScheduleSnapshot(days),
         isLoading: asyncState.isLoading || (current?.isRefreshing ?? false),
