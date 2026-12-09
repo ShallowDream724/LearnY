@@ -12,6 +12,16 @@ Windows 分发必须包含 EXE、插件 DLL、Flutter runtime 和 `data/`。Flut
 
 `SHA256SUMS.txt` 使用 UTF-8 无 BOM 和 LF 换行，保证 Windows、Linux 与 macOS 的校验工具都能读取。上传前在分发目录运行 `sha256sum --check SHA256SUMS.txt`；GitHub 资产的 `digest` 应与相应本地文件 SHA-256 一致，无须为验证重复下载整个安装包。
 
+## Android ARM64 手机安装包
+
+为 ARMv8 手机单独分发 `arm64-v8a` 包时，可使用当前 Flutter SDK 的单架构拆包命令。最后一个参数让拆包沿用项目的 Android 构建号，便于同版本覆盖安装。
+
+```sh
+flutter build apk --release --no-pub --target lib/main.dart --target-platform android-arm64 --split-per-abi --android-project-arg=force-version-code-ignoring-abi=true
+```
+
+用 `aapt dump badging` 核对包名、构建号和唯一的 `native-code: 'arm64-v8a'`，再用 `apksigner verify --print-certs` 比对上一版证书。将核验后的 APK 以 `LearnY-<版本>-arm64-v8a.apk` 放入相应版本目录，并将其 SHA-256 加入该目录的清单。
+
 ## Android 签名连续性
 
 当前 `android/app/build.gradle.kts` 的 release 配置沿用既有 debug signing config。
