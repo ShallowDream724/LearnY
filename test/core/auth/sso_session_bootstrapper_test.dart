@@ -6,6 +6,30 @@ import 'package:learn_y/core/auth/sso_session_bootstrapper.dart';
 
 void main() {
   group('SsoSessionBootstrapper', () {
+    test(
+      'passes the complete callback URI to the API and verifies the user',
+      () async {
+        final api = _FakeLearnApi(
+          userInfo: const UserInfo(name: '接口用户名', department: '行健书院'),
+        );
+        final bootstrapper = SsoSessionBootstrapper(
+          api,
+          _RecordingCookieBridge(),
+        );
+        final callback = Uri.parse(
+          'https://learn.tsinghua.edu.cn/f/j_spring_security_thauth_roaming_entry?'
+          'locale=zh&ticket=ST-1&service=%2Fcourses',
+        );
+
+        expect(
+          await bootstrapper.establishSessionFromRoamingCallback(callback),
+          '接口用户名',
+        );
+        expect(api.roamingCallback, callback);
+        expect(api.getUserInfoCallCount, 1);
+      },
+    );
+
     test('fallback bootstrap verifies session via getUserInfo', () async {
       final api = _FakeLearnApi(
         userInfo: const UserInfo(name: '接口用户名', department: '行健书院'),
@@ -63,8 +87,14 @@ class _FakeLearnApi extends Learn2018Helper {
   _FakeLearnApi({required this.userInfo});
 
   final UserInfo userInfo;
+  Uri? roamingCallback;
   String csrfToken = '';
   int getUserInfoCallCount = 0;
+
+  @override
+  Future<void> loginWithRoamingCallback(Uri callback) async {
+    roamingCallback = callback;
+  }
 
   @override
   void setCSRFToken(String token) {

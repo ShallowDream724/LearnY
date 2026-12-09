@@ -31,8 +31,29 @@ String idLoginCheck() => '$idPrefix/do/off/ui/auth/login/check';
 
 String idLoginCheckSingle() => '$idPrefix/do/off/ui/auth/login/checkSingle';
 
-String learnAuthRoam(String ticket) =>
-    '$learnPrefix/b/j_spring_security_thauth_roaming_entry?ticket=$ticket';
+const _roamingEntry = 'j_spring_security_thauth_roaming_entry';
+
+/// Used by integrations which only supply a ticket. The identity service now
+/// issues /f/ callbacks. When it supplies a URL, always keep that exact URL.
+String learnAuthRoam(String ticket) => Uri.parse(
+  '$learnPrefix/f/$_roamingEntry',
+).replace(queryParameters: {'ticket': ticket}).toString();
+
+bool isLearnRoamingEndpoint(Uri? uri) =>
+    uri != null &&
+    uri.scheme == 'https' &&
+    uri.host.isNotEmpty &&
+    uri.origin == learnPrefix &&
+    uri.userInfo.isEmpty &&
+    (uri.path == '/f/$_roamingEntry' || uri.path == '/b/$_roamingEntry');
+
+bool isLearnRoamingCallback(Uri? uri) {
+  if (uri == null || !isLearnRoamingEndpoint(uri)) return false;
+  final tickets = uri.queryParametersAll['ticket'];
+  return tickets != null &&
+      tickets.length == 1 &&
+      tickets.single.trim().isNotEmpty;
+}
 
 String learnLogout() => '$learnPrefix/f/j_spring_security_logout';
 

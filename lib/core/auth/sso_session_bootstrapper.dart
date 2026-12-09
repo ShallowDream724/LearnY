@@ -17,6 +17,12 @@ class SsoSessionBootstrapper {
     return userInfo.name;
   }
 
+  Future<String> establishSessionFromRoamingCallback(Uri callback) async {
+    await _api.loginWithRoamingCallback(callback);
+    final userInfo = await _api.getUserInfo();
+    return userInfo.name;
+  }
+
   Future<String> establishFallbackSession({
     required SsoFallbackPageSnapshot pageSnapshot,
     required String cookieString,

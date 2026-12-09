@@ -149,6 +149,9 @@ class DemoLearnApi extends Learn2018Helper {
   Future<void> loginWithTicket(String ticket) => waitForNetwork();
 
   @override
+  Future<void> loginWithRoamingCallback(Uri callback) => waitForNetwork();
+
+  @override
   Future<void> logout() async {}
 
   @override

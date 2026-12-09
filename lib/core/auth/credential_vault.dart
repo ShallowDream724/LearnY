@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../providers/app_providers.dart';
 
 class StoredCredential {
+  static const _singleLoginSource = 'submittedIdentityCheckbox';
+
   const StoredCredential({
     required this.username,
     required this.password,
@@ -32,6 +34,7 @@ class StoredCredential {
     'fingerGenPrint3': fingerGenPrint3,
     'deviceName': deviceName,
     'singleLoginEnabled': singleLoginEnabled,
+    if (singleLoginEnabled) 'singleLoginSource': _singleLoginSource,
   };
 
   static StoredCredential? fromJsonString(String? raw) {
@@ -50,12 +53,10 @@ class StoredCredential {
         (json['fingerGenPrint3'] as String? ?? '').trim(),
       );
       final deviceName = json['deviceName'] as String? ?? '';
-      final singleLoginRaw = json['singleLoginEnabled'];
-      final singleLoginEnabled = switch (singleLoginRaw) {
-        final bool value => value,
-        final String value => value == 'true' || value == 'on',
-        _ => false,
-      };
+      // Earlier versions could enable this when a user only trusted the device.
+      final singleLoginEnabled =
+          json['singleLoginSource'] == _singleLoginSource &&
+          json['singleLoginEnabled'] == true;
 
       if (username.isEmpty || password.isEmpty || fingerPrint.isEmpty) {
         return null;

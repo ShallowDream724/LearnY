@@ -140,6 +140,7 @@ Future<int> runAuthDiagnostics(List<String> args) async {
         final helper = _newHelper();
         final snapshot = const SsoFallbackPageParser().parse(
           capture.learnPageHtml!,
+          pageUri: Uri.tryParse(capture.finalUrl ?? ''),
         );
         helper.setCSRFToken(snapshot.csrfToken);
         await SsoCookieBridge(

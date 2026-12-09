@@ -113,12 +113,19 @@ class DownloadedPayloadValidation {
 class DownloadedPayloadInspector {
   const DownloadedPayloadInspector();
 
+  static const _expiredSession = DownloadedPayloadValidation.invalid(
+    errorMessage: '会话已过期，请重新登录',
+    looksLikeSessionExpired: true,
+  );
+
   Future<DownloadedPayloadValidation> inspect({
     required File file,
     required Headers headers,
     required int? statusCode,
     String? expectedFileType,
+    Uri? responseUri,
   }) async {
+    if (isLearnLoginUri(responseUri)) return _expiredSession;
     if (statusCode != 200) {
       return DownloadedPayloadValidation.invalid(
         errorMessage: '文件下载失败 ($statusCode)',
@@ -143,10 +150,7 @@ class DownloadedPayloadInspector {
 
     if (looksLikeIdentityLoginPage(snippet) ||
         looksLikeLearnSessionExpiredPage(snippet)) {
-      return const DownloadedPayloadValidation.invalid(
-        errorMessage: '会话已过期，请重新登录',
-        looksLikeSessionExpired: true,
-      );
+      return _expiredSession;
     }
 
     if (!allowHtml &&
@@ -532,6 +536,7 @@ class FileDownloadNotifier
       headers: firstResponse.headers,
       statusCode: firstResponse.statusCode,
       expectedFileType: fileType,
+      responseUri: effectiveResponseUri(firstResponse),
     );
     if (firstValidation.isValid) {
       return firstResponse;
@@ -563,6 +568,7 @@ class FileDownloadNotifier
       headers: retryResponse.headers,
       statusCode: retryResponse.statusCode,
       expectedFileType: fileType,
+      responseUri: effectiveResponseUri(retryResponse),
     );
     if (!retryValidation.isValid) {
       await _deleteIfExists(temporaryPath);

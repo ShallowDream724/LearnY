@@ -435,7 +435,8 @@ class _AuthenticatedHtmlImageState
 
   bool _looksLikeTimedOutHtml(Response<List<int>> response) {
     if (response.statusCode == 401 || response.statusCode == 403) return true;
-    if (isIdentityLoginUri(response.realUri)) return true;
+    final uri = effectiveResponseUri(response);
+    if (isIdentityLoginUri(uri) || isLearnLoginUri(uri)) return true;
     final bytes = response.data;
     if (bytes == null || bytes.isEmpty) {
       return false;

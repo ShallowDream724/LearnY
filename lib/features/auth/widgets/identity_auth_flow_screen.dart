@@ -19,9 +19,15 @@ import 'identity_auth_web_surface.dart';
 import 'campus_login_continuation.dart';
 
 class IdentityAuthFlowScreen extends ConsumerStatefulWidget {
-  const IdentityAuthFlowScreen({super.key, required this.request});
+  const IdentityAuthFlowScreen({
+    super.key,
+    required this.request,
+    this.webSurfaceFactory = createIdentityAuthWebSurfaceController,
+  });
 
   final AuthEntryRequest request;
+  final IdentityAuthWebSurfaceController Function(IdentityAuthWebCallbacks)
+  webSurfaceFactory;
 
   @override
   ConsumerState<IdentityAuthFlowScreen> createState() =>
@@ -32,9 +38,11 @@ class _IdentityAuthFlowScreenState
     extends ConsumerState<IdentityAuthFlowScreen> {
   late final IdentityAuthWebSurfaceController _webSurfaceController;
   late final CampusLoginContinuation _campusLogin;
+  late final SsoRoamingNavigation _roamingNavigation;
 
   Map<String, String>? _capturedFormData;
   String? _capturedTrustedFingerGenPrint;
+  String? _capturedTrustedDeviceName;
   bool _capturedSingleLoginEnabled = false;
   bool _didRequestTrustedBrowserEnrollment = false;
   bool _isTrustedBrowserRefreshPass = false;
@@ -52,7 +60,10 @@ class _IdentityAuthFlowScreenState
   @override
   void initState() {
     super.initState();
-    _webSurfaceController = createIdentityAuthWebSurfaceController(
+    _roamingNavigation = SsoRoamingNavigation(
+      ref.read(ssoTicketParserProvider),
+    );
+    _webSurfaceController = widget.webSurfaceFactory(
       IdentityAuthWebCallbacks(
         onPageStarted: _onPageStarted,
         onPageFinished: _onPageFinished,
@@ -113,6 +124,7 @@ class _IdentityAuthFlowScreenState
     }
     _capturedFormData = null;
     _capturedTrustedFingerGenPrint = null;
+    _capturedTrustedDeviceName = null;
     _capturedSingleLoginEnabled = false;
     _didRequestTrustedBrowserEnrollment = false;
     _isTrustedBrowserRefreshPass = isTrustedBrowserRefreshPass;
@@ -183,22 +195,23 @@ class _IdentityAuthFlowScreenState
       await _webSurfaceController.runJavaScript(
         _buildInjectionScript(shouldAutoSubmit: shouldAutoSubmit),
       );
-    } catch (error, stackTrace) {
-      debugPrint('[LearnY] Identity auth inject failed: $error');
-      debugPrint('$stackTrace');
+    } catch (_) {
+      debugPrint('[LearnY] Identity auth injection failed');
     }
   }
 
-  bool _onNavigationRequest(String url) {
+  bool _onNavigationRequest(String url, {required bool canPreventNavigation}) {
+    if (!mounted) return false;
     if (_campusLogin.isActive) return _campusLogin.shouldBlockNavigation(url);
-    final instruction = ref
-        .read(ssoTicketParserProvider)
-        .inspectNavigation(url);
-    if (instruction.shouldConsumeTicket && instruction.ticket != null) {
-      unawaited(_handleTicket(instruction.ticket!));
-      return true;
+    final instruction = _roamingNavigation.inspectNavigation(
+      url,
+      canPreventNavigation: canPreventNavigation,
+      canConsumeTicket: !_isProcessing,
+    );
+    if (instruction.roamingCallback case final callback?) {
+      unawaited(_handleRoamingCallback(callback));
     }
-    return false;
+    return instruction.shouldBlockNavigation;
   }
 
   void _handleJavaScriptMessage(Object message) {
@@ -216,56 +229,24 @@ class _IdentityAuthFlowScreenState
       if (data is! Map) {
         return;
       }
-      final payload = data.map<String, String>(
-        (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
-      );
       switch (raw['type']) {
         case 'loginForm':
-          _capturedFormData = payload;
+          _capturedFormData = _readEnrollmentFields(data);
+          _capturedSingleLoginEnabled = data['singleLoginEnabled'] == true;
           return;
         case 'trustedBrowserRequested':
           _didRequestTrustedBrowserEnrollment = true;
-          _capturedSingleLoginEnabled =
-              _capturedSingleLoginEnabled ||
-              _looksTruthy(payload['singleLogin']) ||
-              _looksTruthy(payload['radioVal']);
-          final requestedFormData = Map<String, String>.from(
-            _capturedFormData ?? payload,
-          );
-          if ((payload['deviceName'] ?? '').trim().isNotEmpty) {
-            requestedFormData['deviceName'] = payload['deviceName']!.trim();
+          final deviceName = data['deviceName'];
+          if (deviceName is String && deviceName.trim().isNotEmpty) {
+            _capturedTrustedDeviceName = deviceName.trim();
           }
-          if (_capturedSingleLoginEnabled) {
-            requestedFormData['singleLogin'] = 'on';
-          }
-          _capturedFormData = requestedFormData;
           return;
         case 'trustedBrowser':
-          _didRequestTrustedBrowserEnrollment = true;
-          final trustedFingerGenPrint =
-              (payload['fingerGenPrint'] ?? payload['object'] ?? '').trim();
-          if (trustedFingerGenPrint.isNotEmpty) {
-            _capturedTrustedFingerGenPrint = trustedFingerGenPrint;
+          final token = data['fingerGenPrint'];
+          if (token is! String || token.trim().isEmpty) {
+            return;
           }
-          _capturedSingleLoginEnabled =
-              _capturedSingleLoginEnabled ||
-              _looksTruthy(payload['singleLogin']) ||
-              _looksTruthy(payload['radioVal']);
-
-          final nextFormData = Map<String, String>.from(
-            _capturedFormData ?? payload,
-          );
-          if (trustedFingerGenPrint.isNotEmpty) {
-            nextFormData['fingerGenPrint'] = trustedFingerGenPrint;
-            nextFormData['fingerGenPrint3'] = trustedFingerGenPrint;
-          }
-          if ((payload['deviceName'] ?? '').trim().isNotEmpty) {
-            nextFormData['deviceName'] = payload['deviceName']!.trim();
-          }
-          if (_capturedSingleLoginEnabled) {
-            nextFormData['singleLogin'] = 'on';
-          }
-          _capturedFormData = nextFormData;
+          _capturedTrustedFingerGenPrint = token.trim();
 
           final completer = _trustedBrowserCaptureCompleter;
           if (completer != null && !completer.isCompleted) {
@@ -275,12 +256,12 @@ class _IdentityAuthFlowScreenState
         default:
           return;
       }
-    } catch (error) {
-      debugPrint('[LearnY] Failed to decode identity auth payload: $error');
+    } catch (_) {
+      debugPrint('[LearnY] Failed to decode identity auth payload');
     }
   }
 
-  Future<void> _handleTicket(String ticket) async {
+  Future<void> _handleRoamingCallback(Uri callback) async {
     if (_isProcessing || _campusLogin.isActive) {
       return;
     }
@@ -295,9 +276,9 @@ class _IdentityAuthFlowScreenState
       await _finishIdentityAuthentication(
         bootstrap: (request, payload, deferCompletion) => ref
             .read(authEntryCoordinatorProvider)
-            .consumeTicket(
+            .consumeRoamingCallback(
               request: request,
-              ticket: ticket,
+              callback: callback,
               enrollmentPayload: payload,
               deferLoginCompletion: deferCompletion,
               completeCampusSession: _campusLogin.prepare,
@@ -312,8 +293,8 @@ class _IdentityAuthFlowScreenState
         _isProcessing = false;
         _isPageLoading = false;
       });
-    } catch (error, stackTrace) {
-      debugPrint('[LearnY] Identity ticket flow failed: $error');
+    } catch (_, stackTrace) {
+      debugPrint('[LearnY] Identity ticket flow failed');
       debugPrint('$stackTrace');
       if (!mounted) {
         return;
@@ -338,24 +319,29 @@ class _IdentityAuthFlowScreenState
     });
 
     try {
-      await Future<void>.delayed(const Duration(seconds: 2));
-      await _webSurfaceController.loadUrl(urls.learnStudentCourseListPage());
-      await Future<void>.delayed(const Duration(seconds: 3));
-
-      final rawHtml = await _webSurfaceController.runJavaScriptReturningResult(
-        'document.documentElement.outerHTML',
+      final rawPage = await _webSurfaceController.runJavaScriptReturningResult(
+        '''
+        (() => {
+          const page = {url: location.href};
+          if (location.origin === '${urls.learnPrefix}') {
+            page.html = document.documentElement.outerHTML;
+            page.cookies = document.cookie;
+          }
+          return JSON.stringify(page);
+        })()
+        ''',
       );
+      if (!mounted) return;
+      final page = jsonDecode(_decodeStringResult(rawPage)) as Map;
+      final pageUrl = page['url'] as String;
       final pageSnapshot = ref
           .read(ssoFallbackPageParserProvider)
-          .parse(_decodeStringResult(rawHtml));
+          .parse(page['html'] as String? ?? '', pageUri: Uri.tryParse(pageUrl));
 
       final cookieString =
-          (await _webSurfaceController.getCurrentCookieHeader()) ??
-          _decodeStringResult(
-            await _webSurfaceController.runJavaScriptReturningResult(
-              'document.cookie',
-            ),
-          );
+          (await _webSurfaceController.getCookieHeaderForUrl(pageUrl)) ??
+          (page['cookies'] as String);
+      if (!mounted) return;
 
       await _finishIdentityAuthentication(
         bootstrap: (request, payload, deferCompletion) => ref
@@ -378,8 +364,8 @@ class _IdentityAuthFlowScreenState
         _isProcessing = false;
         _isPageLoading = false;
       });
-    } catch (error, stackTrace) {
-      debugPrint('[LearnY] Identity fallback flow failed: $error');
+    } catch (_, stackTrace) {
+      debugPrint('[LearnY] Identity fallback flow failed');
       debugPrint('$stackTrace');
       if (!mounted) {
         return;
@@ -484,9 +470,28 @@ class _IdentityAuthFlowScreenState
       return null;
     }
 
-    final capturedFormData =
-        _capturedFormData ?? await _readCurrentFormDataFromPage();
-    return _resolveEnrollmentPayload(capturedFormData);
+    final fields =
+        _capturedFormData ?? await _readCurrentEnrollmentFieldsFromPage();
+    final fingerGenPrint = fields['fingerGenPrint'] ?? '';
+    final fingerGenPrint3 = fields['fingerGenPrint3'] ?? '';
+    await _awaitTrustedBrowserCaptureIfNeeded(
+      hasReusableFingerToken:
+          fingerGenPrint.isNotEmpty || fingerGenPrint3.isNotEmpty,
+    );
+
+    final input = widget.request.input!;
+    final trustedToken = _capturedTrustedFingerGenPrint;
+    return AutoReloginEnrollmentPayload(
+      username: input.username.trim(),
+      password: input.password,
+      fingerPrint: fields['fingerPrint'] ?? '',
+      fingerGenPrint: trustedToken ?? fingerGenPrint,
+      fingerGenPrint3:
+          trustedToken ??
+          (fingerGenPrint3.isNotEmpty ? fingerGenPrint3 : fingerGenPrint),
+      deviceName: _capturedTrustedDeviceName ?? fields['deviceName'] ?? '',
+      singleLoginEnabled: _capturedSingleLoginEnabled,
+    );
   }
 
   Future<void> _transferCampusIdentity() async {
@@ -503,51 +508,6 @@ class _IdentityAuthFlowScreenState
     if (!transferred) {
       throw const ApiError(reason: FailReason.errorSettingCookies);
     }
-  }
-
-  Future<AutoReloginEnrollmentPayload> _resolveEnrollmentPayload(
-    Map<String, String> capturedFormData,
-  ) async {
-    final resolved = Map<String, String>.from(capturedFormData);
-    await _awaitTrustedBrowserCaptureIfNeeded(
-      hasReusableFingerToken: (resolved['fingerGenPrint'] ?? '')
-          .trim()
-          .isNotEmpty,
-    );
-
-    final trustedFingerGenPrint = (_capturedTrustedFingerGenPrint ?? '').trim();
-    if ((resolved['fingerGenPrint'] ?? '').trim().isEmpty &&
-        trustedFingerGenPrint.isNotEmpty) {
-      resolved['fingerGenPrint'] = trustedFingerGenPrint;
-    }
-    if ((resolved['fingerGenPrint3'] ?? '').trim().isEmpty &&
-        (resolved['fingerGenPrint'] ?? '').trim().isNotEmpty) {
-      resolved['fingerGenPrint3'] = resolved['fingerGenPrint']!.trim();
-    }
-
-    final singleLoginEnabled =
-        _capturedSingleLoginEnabled || _looksTruthy(resolved['singleLogin']);
-    if (singleLoginEnabled) {
-      resolved['singleLogin'] = 'on';
-    }
-
-    final input = widget.request.input!;
-    final submittedUsername = (resolved['i_user'] ?? '').trim();
-    final submittedPassword = resolved['i_pass'] ?? '';
-    return AutoReloginEnrollmentPayload(
-      username: submittedUsername.isEmpty
-          ? input.username.trim()
-          : submittedUsername,
-      password: resolveEnrollmentPassword(
-        submittedPassword: submittedPassword,
-        fallbackPassword: input.password,
-      ),
-      fingerPrint: (resolved['fingerPrint'] ?? '').trim(),
-      fingerGenPrint: (resolved['fingerGenPrint'] ?? '').trim(),
-      fingerGenPrint3: (resolved['fingerGenPrint3'] ?? '').trim(),
-      deviceName: (resolved['deviceName'] ?? '').trim(),
-      singleLoginEnabled: singleLoginEnabled,
-    );
   }
 
   bool _shouldRefreshTrustedBrowserState(
@@ -639,33 +599,33 @@ class _IdentityAuthFlowScreenState
     }
   }
 
-  Future<Map<String, String>> _readCurrentFormDataFromPage() async {
+  Future<Map<String, String>> _readCurrentEnrollmentFieldsFromPage() async {
     final raw = await _webSurfaceController.runJavaScriptReturningResult('''
       (function() {
         const data = {};
-        const ids = ['i_user', 'i_pass', 'fingerPrint', 'fingerGenPrint', 'fingerGenPrint3', 'deviceName'];
+        const ids = ['fingerPrint', 'fingerGenPrint', 'fingerGenPrint3', 'deviceName'];
         for (const id of ids) {
           const element = document.getElementById(id);
           if (element && 'value' in element) {
             data[id] = element.value || '';
           }
         }
-        const singleLogin = document.querySelector('[name="singleLogin"]');
-        if (singleLogin && 'checked' in singleLogin) {
-          data.singleLogin = singleLogin.checked ? (singleLogin.value || 'on') : '';
-        }
         return JSON.stringify(data);
       })();
     ''');
-    return _decodeStringMapResult(raw);
+    return _readEnrollmentFields(jsonDecode(_decodeStringResult(raw)) as Map);
   }
 
-  Map<String, String> _decodeStringMapResult(Object? raw) {
-    final decoded =
-        jsonDecode(_decodeStringResult(raw)) as Map<String, dynamic>;
-    return decoded.map<String, String>(
-      (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
-    );
+  Map<String, String> _readEnrollmentFields(Map<dynamic, dynamic> data) {
+    return {
+      for (final key in [
+        'fingerPrint',
+        'fingerGenPrint',
+        'fingerGenPrint3',
+        'deviceName',
+      ])
+        if (data[key] case final String value) key: value.trim(),
+    };
   }
 
   String _decodeStringResult(Object? raw) {
@@ -741,26 +701,14 @@ class _IdentityAuthFlowScreenState
         const username = $username;
         const password = $password;
         const shouldAutoSubmit = $autoSubmit;
-        const state = window.__learnyEnrollmentState || (window.__learnyEnrollmentState = {
-          loginForm: null,
-          trustedFingerGenPrint: '',
-          deviceName: '',
-          singleLoginEnabled: true,
-        });
 
         const send = function(type, data) {
           return postMessage(JSON.stringify({ type: type, data: data }));
         };
 
         const reportTrustedBrowserRequested = function() {
-          if (window.__learnyTrustedBrowserRequested) {
-            return;
-          }
-          window.__learnyTrustedBrowserRequested = true;
           send('trustedBrowserRequested', {
-            deviceName: readSavedFormField('deviceName', '#deviceName'),
-            singleLogin: 'yes',
-            radioVal: '是',
+            deviceName: document.getElementById('deviceName')?.value || '',
           });
         };
 
@@ -775,64 +723,27 @@ class _IdentityAuthFlowScreenState
         };
 
         const looksLikeSaveFingerUrl = function(url) {
-          return typeof url === 'string' && url.indexOf('/b/doubleAuth/personal/saveFinger') !== -1;
+          try {
+            const target = new URL(url, window.location.href);
+            return target.origin === window.location.origin &&
+              target.pathname.endsWith('/b/doubleAuth/personal/saveFinger');
+          } catch (_) {
+            return false;
+          }
         };
 
-        const readSavedFormField = function(name, fallbackSelector) {
-          const saved = state.loginForm && state.loginForm[name];
-          if (saved) {
-            return String(saved).trim();
-          }
-          if (!fallbackSelector) {
-            return '';
-          }
-          const element = document.querySelector(fallbackSelector);
-          if (!element || !('value' in element)) {
-            return '';
-          }
-          return String(element.value || '').trim();
-        };
-
-        const patchSaveFingerBody = function(body) {
-          if (typeof body !== 'string') {
-            return body;
-          }
-          const params = new URLSearchParams(body);
-          const fingerPrint = readSavedFormField('fingerPrint', '#fingerPrint');
-          const deviceName = readSavedFormField('deviceName', '#deviceName');
-          if (fingerPrint) {
-            params.set('fingerprint', fingerPrint);
-          }
-          if (deviceName) {
-            params.set('deviceName', deviceName);
-            state.deviceName = deviceName;
-          }
-          // Preserve the choice actually made on the school's page.
-          return params.toString();
-        };
-
-        const reportTrustedBrowser = function(responseText, requestBody) {
+        const reportTrustedBrowser = function(responseText) {
           try {
             const parsed = JSON.parse(responseText || '{}');
-            const trustedFingerGenPrint = parsed && parsed.object ? String(parsed.object) : '';
-            if (!trustedFingerGenPrint) {
-              return;
+            if (typeof parsed?.object === 'string' && parsed.object.trim()) {
+              send('trustedBrowser', { fingerGenPrint: parsed.object });
             }
-            state.trustedFingerGenPrint = trustedFingerGenPrint;
-            const params = new URLSearchParams(typeof requestBody === 'string' ? requestBody : '');
-            send('trustedBrowser', {
-              fingerGenPrint: trustedFingerGenPrint,
-              deviceName: params.get('deviceName') || state.deviceName || '',
-              singleLogin: params.get('singleLogin') || 'yes',
-              radioVal: params.get('radioVal') || '是',
-            });
           } catch (_) {}
         };
 
         const populate = function() {
           const usernameInput = document.querySelector('#i_user');
           const passwordInput = document.querySelector('#i_pass');
-          const singleLoginInput = document.querySelector('[name="singleLogin"]');
           if (usernameInput) {
             usernameInput.value = username;
             usernameInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -842,94 +753,34 @@ class _IdentityAuthFlowScreenState
             passwordInput.value = password;
             dispatchValueChange(passwordInput);
           }
-          ensureSingleLoginSelection(singleLoginInput && singleLoginInput.form);
-        };
-
-        const ensureSingleLoginSelection = function(form) {
-          const singleLoginInput = document.querySelector('[name="singleLogin"]');
-          if (!singleLoginInput) {
-            return true;
-          }
-
-          const resolvedForm = form || singleLoginInput.form || document.getElementById('theform');
-          const syncHiddenField = function(forcePresent) {
-            if (!resolvedForm) {
-              return false;
-            }
-            let hiddenField = resolvedForm.querySelector('input[data-learny-force-single-login="1"]');
-            const hasFormValue = new FormData(resolvedForm).has('singleLogin');
-            if (forcePresent && !hasFormValue) {
-              if (!hiddenField) {
-                hiddenField = document.createElement('input');
-                hiddenField.type = 'hidden';
-                hiddenField.name = 'singleLogin';
-                hiddenField.value = 'on';
-                hiddenField.setAttribute('data-learny-force-single-login', '1');
-                resolvedForm.appendChild(hiddenField);
-              } else {
-                hiddenField.value = 'on';
-              }
-              return true;
-            }
-            if (!forcePresent && hiddenField) {
-              hiddenField.remove();
-            }
-            return hasFormValue;
-          };
-
-          if (!singleLoginInput.checked) {
-            try {
-              singleLoginInput.click();
-            } catch (_) {}
-          }
-          if (!singleLoginInput.checked) {
-            try {
-              singleLoginInput.checked = true;
-            } catch (_) {}
-            dispatchValueChange(singleLoginInput);
-          }
-
-          const hasFormValueAfterToggle = syncHiddenField(!singleLoginInput.checked);
-          return singleLoginInput.checked || hasFormValueAfterToggle;
-        };
-
-        const capture = function(form) {
-          if (!form) {
-            return;
-          }
-          const payload = {};
-          const formData = new FormData(form);
-          for (const entry of formData.entries()) {
-            payload[entry[0]] = entry[1];
-          }
-          payload.singleLogin = payload.singleLogin || '';
-          state.loginForm = payload;
-          if (payload.deviceName) {
-            state.deviceName = String(payload.deviceName);
-          }
-          send('loginForm', payload);
         };
 
         const hookXhr = function() {
           if (!window.XMLHttpRequest || window.XMLHttpRequest.__learnyTrustPatched) {
             return;
           }
+          const trustRequests = new WeakSet();
           const originalOpen = window.XMLHttpRequest.prototype.open;
           const originalSend = window.XMLHttpRequest.prototype.send;
           window.XMLHttpRequest.prototype.open = function(method, url) {
-            this.__learnyUrl = url;
-            return originalOpen.apply(this, arguments);
-          };
-          window.XMLHttpRequest.prototype.send = function(body) {
-            let nextBody = body;
-            if (looksLikeSaveFingerUrl(this.__learnyUrl)) {
-              nextBody = patchSaveFingerBody(body);
-              this.__learnySaveFingerBody = nextBody;
-              this.addEventListener('load', function() {
-                reportTrustedBrowser(this.responseText, this.__learnySaveFingerBody);
-              });
+            const result = originalOpen.apply(this, arguments);
+            if (looksLikeSaveFingerUrl(url)) {
+              trustRequests.add(this);
+            } else {
+              trustRequests.delete(this);
             }
-            return originalSend.call(this, nextBody);
+            return result;
+          };
+          window.XMLHttpRequest.prototype.send = function() {
+            if (trustRequests.has(this)) {
+              reportTrustedBrowserRequested();
+              this.addEventListener('load', function() {
+                if (this.status >= 200 && this.status < 300) {
+                  reportTrustedBrowser(this.responseText);
+                }
+              }, { once: true });
+            }
+            return originalSend.apply(this, arguments);
           };
           window.XMLHttpRequest.__learnyTrustPatched = true;
         };
@@ -939,65 +790,44 @@ class _IdentityAuthFlowScreenState
             return;
           }
           const originalFetch = window.fetch;
-          window.fetch = function(resource, init) {
-            const url = typeof resource === 'string'
-              ? resource
-              : (resource && resource.url) || '';
+          window.fetch = function(resource) {
+            const url = resource?.url ?? resource;
             if (!looksLikeSaveFingerUrl(url)) {
               return originalFetch.apply(this, arguments);
             }
-            const nextInit = Object.assign({}, init || {});
-            nextInit.body = patchSaveFingerBody(nextInit.body || '');
-            return originalFetch.call(this, resource, nextInit).then(function(response) {
-              try {
-                response.clone().text().then(function(text) {
-                  reportTrustedBrowser(text, nextInit.body);
-                }).catch(function() {});
-              } catch (_) {}
-              return response;
-            });
+            reportTrustedBrowserRequested();
+            const response = originalFetch.apply(this, arguments);
+            response.then(function(result) {
+              if (result.ok) {
+                return result.clone().text().then(reportTrustedBrowser);
+              }
+            }).catch(function() {});
+            return response;
           };
           window.fetch.__learnyTrustPatched = true;
         };
 
-        const autoConfirmTrustedBrowser = function() {
-          const yesRadio = document.querySelector('input[name="type"][value="是"]');
-          if (!yesRadio || !yesRadio.checked) {
-            return;
-          }
-          reportTrustedBrowserRequested();
-        };
-
-        const hookNativeForm = function() {
+        const hookLoginForm = function() {
           const form = document.getElementById('theform');
-          if (!form || form.__learnyCaptured) {
+          if (!form || form.__learnyCaptured || document.getElementById('i_pass')?.form !== form) {
             return;
           }
           form.__learnyCaptured = true;
-          form.addEventListener('submit', function() {
-            capture(form);
-          }, true);
-          const originalSubmit = form.submit;
-          form.submit = function() {
-            capture(form);
-            return originalSubmit.apply(form, arguments);
-          };
-        };
-
-        const hookJQuery = function() {
-          if (!window.jQuery || !window.jQuery.fn || !window.jQuery.fn.submit) {
-            return;
-          }
-          if (window.jQuery.fn.submit.__learnyCaptured) {
-            return;
-          }
-          const originalSubmit = window.jQuery.fn.submit;
-          window.jQuery.fn.submit = function() {
-            const form = this && this[0];
-            capture(form);
-            return originalSubmit.apply(this, arguments);
-          };
-          window.jQuery.fn.submit.__learnyCaptured = true;
+          form.addEventListener('formdata', function(event) {
+            const data = event.formData;
+            const singleLoginEnabled = data.has('singleLogin') &&
+              Array.from(form.elements).some(function(field) {
+                return field.name === 'singleLogin' &&
+                  field.matches('input[type="checkbox"]:checked:enabled');
+              });
+            send('loginForm', {
+              fingerPrint: data.get('fingerPrint') || '',
+              fingerGenPrint: data.get('fingerGenPrint') || '',
+              fingerGenPrint3: data.get('fingerGenPrint3') || '',
+              deviceName: data.get('deviceName') || '',
+              singleLoginEnabled: singleLoginEnabled,
+            });
+          });
         };
 
         const tryAutoSubmit = function() {
@@ -1032,20 +862,16 @@ class _IdentityAuthFlowScreenState
         };
 
         populate();
-        hookNativeForm();
-        hookJQuery();
+        hookLoginForm();
         hookXhr();
         hookFetch();
-        autoConfirmTrustedBrowser();
         tryAutoSubmit();
 
         if (!window.__learnyCaptureObserver) {
           window.__learnyCaptureObserver = new MutationObserver(function() {
-            hookNativeForm();
-            hookJQuery();
+            hookLoginForm();
             hookXhr();
             hookFetch();
-            autoConfirmTrustedBrowser();
             tryAutoSubmit();
           });
           window.__learnyCaptureObserver.observe(document.documentElement, {
@@ -1258,12 +1084,4 @@ class _IdentityAuthFlowScreenState
     }
     return '正在建立会话并校验自动重新登录...';
   }
-}
-
-bool _looksTruthy(String? value) {
-  final normalized = (value ?? '').trim().toLowerCase();
-  return normalized == 'on' ||
-      normalized == 'yes' ||
-      normalized == 'true' ||
-      normalized == '是';
 }

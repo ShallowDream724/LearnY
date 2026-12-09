@@ -27,7 +27,11 @@ class MobileIdentityAuthWebSurfaceController
           _callbacks.onPageFinished(url);
         },
         onNavigationRequest: (request) {
-          final consumed = _callbacks.onNavigationRequest(request.url);
+          if (!request.isMainFrame) return NavigationDecision.navigate;
+          final consumed = _callbacks.onNavigationRequest(
+            request.url,
+            canPreventNavigation: true,
+          );
           return consumed
               ? NavigationDecision.prevent
               : NavigationDecision.navigate;
@@ -63,13 +67,6 @@ class MobileIdentityAuthWebSurfaceController
   @override
   Future<Object?> runJavaScriptReturningResult(String script) {
     return _controller.runJavaScriptReturningResult(script);
-  }
-
-  @override
-  Future<String?> getCurrentCookieHeader() async {
-    final url = await _controller.currentUrl();
-    if (url == null) return null;
-    return getCookieHeaderForUrl(url);
   }
 
   @override

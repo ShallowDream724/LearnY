@@ -78,12 +78,12 @@ bool isAuthenticatedLearnPage({
   required Uri? pageUri,
   required String pageSource,
 }) {
-  final learnHost = Uri.parse(urls.learnPrefix).host;
-  if (pageUri == null || pageUri.host != learnHost) {
+  if (pageUri == null || !isLearnAssetUri(pageUri)) {
     return false;
   }
 
   if (isIdentityLoginUri(pageUri) ||
+      isLearnLoginUri(pageUri) ||
       looksLikeIdentityLoginPage(pageSource) ||
       looksLikeLearnSessionExpiredPage(pageSource)) {
     return false;
@@ -127,15 +127,6 @@ String? extractCsrfTokenFromPage(String pageSource) {
   return csrfToken;
 }
 
-String _authResponsePreview(String responseBody, {int maxLength = 240}) {
-  final normalized = responseBody.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-
-  return '${normalized.substring(0, maxLength)}...';
-}
-
 // ---------------------------------------------------------------------------
 // Learn2018Helper
 // ---------------------------------------------------------------------------
@@ -149,7 +140,9 @@ class Learn2018Helper implements LearningReadApi {
   final Dio _dio;
   late final IdentityAuthApi _identityAuth = IdentityAuthApi(_dio, _cookieJar);
   DateTime? _lastCampusIdentityAttempt;
+  int _campusSessionGeneration = 0;
   int _campusRequestGeneration = 0;
+  bool _campusVerificationPending = false;
   late final RegistrarCalendarApi _campusApi = _createRegistrar();
   final bool previewFirstPage;
 
@@ -204,7 +197,8 @@ class Learn2018Helper implements LearningReadApi {
       return true;
     }
 
-    if (isIdentityLoginUri(resp.realUri)) {
+    final uri = effectiveResponseUri(resp);
+    if (isIdentityLoginUri(uri) || isLearnLoginUri(uri)) {
       return true;
     }
 
@@ -344,10 +338,7 @@ class Learn2018Helper implements LearningReadApi {
   // getRoamingTicket
   // -------------------------------------------------------------------
 
-  /// Gets a roaming ticket from id.tsinghua.edu.cn.
-  ///
-  /// The login uses SM2 encryption for the password. We construct the
-  /// encrypted password as `'04' + sm2Encrypt(password, publicKey)`.
+  /// Compatibility entry point for callers which only need the ticket value.
   Future<String> getRoamingTicket(
     String username,
     String password,
@@ -357,27 +348,33 @@ class Learn2018Helper implements LearningReadApi {
     String deviceName = '',
     bool includeSingleLogin = false,
   }) async {
+    final callback = await _getRoamingCallback(
+      Credential(
+        username: username,
+        password: password,
+        fingerPrint: fingerPrint,
+        fingerGenPrint: fingerGenPrint,
+        fingerGenPrint3: fingerGenPrint3,
+        deviceName: deviceName,
+        singleLoginEnabled: includeSingleLogin,
+      ),
+    );
+    return callback.queryParameters['ticket']!;
+  }
+
+  Future<Uri> _getRoamingCallback(Credential credential) async {
     try {
       final checkResp = await _identityAuth.authenticate(
         Uri.parse(urls.idLogin()),
-        Credential(
-          username: username,
-          password: password,
-          fingerPrint: fingerPrint,
-          fingerGenPrint: fingerGenPrint,
-          fingerGenPrint3: fingerGenPrint3,
-          deviceName: deviceName,
-          singleLoginEnabled: includeSingleLogin,
-        ),
+        credential,
         resetSession: true,
       );
       final respBody = checkResp.data.toString();
-      final ticket = checkResp.headers.value('location') == null
-          ? _extractRoamingTicket(respBody)
-          : Uri.tryParse(
-              checkResp.headers.value('location')!,
-            )?.queryParameters['ticket'];
-      if (ticket == null || ticket.isEmpty) {
+      final callback = _identityCallback(checkResp);
+      if (callback == null) {
+        if (requiresIdentityVerification(checkResp)) {
+          throw const ApiError(reason: FailReason.identityVerificationRequired);
+        }
         if (_looksLikeBadCredentialResponse(respBody)) {
           throw const ApiError(reason: FailReason.badCredential);
         }
@@ -387,7 +384,7 @@ class Learn2018Helper implements LearningReadApi {
         );
       }
 
-      return ticket;
+      return callback;
     } catch (err) {
       if (err is ApiError) rethrow;
       if (err is DioException) {
@@ -397,7 +394,7 @@ class Learn2018Helper implements LearningReadApi {
               'identityStatus=${err.response?.statusCode}, type=${err.type.name}',
         );
       }
-      throw ApiError(reason: FailReason.errorFetchFromId, extra: err);
+      throw const ApiError(reason: FailReason.errorFetchFromId);
     }
   }
 
@@ -418,13 +415,10 @@ class Learn2018Helper implements LearningReadApi {
     String? deviceName,
     bool singleLoginEnabled = false,
   ]) async {
+    _campusSessionGeneration++;
     _lastCampusIdentityAttempt = null;
     _campusApi.invalidateSession();
-    if (username == null ||
-        password == null ||
-        fingerPrint == null ||
-        fingerGenPrint == null ||
-        fingerGenPrint3 == null) {
+    if (username == null || password == null || fingerPrint == null) {
       if (_provider == null) {
         throw const ApiError(reason: FailReason.noCredential);
       }
@@ -441,33 +435,18 @@ class Learn2018Helper implements LearningReadApi {
       }
     }
 
-    final resolvedFingerGenPrint = fingerGenPrint!;
-    final resolvedFingerGenPrint3 = fingerGenPrint3!;
-
-    // Get roaming ticket
-    final ticket = await getRoamingTicket(
-      username,
-      password,
-      fingerPrint,
-      fingerGenPrint: resolvedFingerGenPrint,
-      fingerGenPrint3: resolvedFingerGenPrint3,
-      deviceName: deviceName ?? '',
-      includeSingleLogin: singleLoginEnabled,
-    ); // Roam to learn — use manual redirect tracking to capture
-    // session cookies from every 302 hop (see _followRedirectsManually).
-    final loginResp = await _followRedirectsManually(
-      urls.learnAuthRoam(ticket),
+    final callback = await _getRoamingCallback(
+      Credential(
+        username: username,
+        password: password,
+        fingerPrint: fingerPrint,
+        fingerGenPrint: fingerGenPrint ?? '',
+        fingerGenPrint3: fingerGenPrint3 ?? '',
+        deviceName: deviceName ?? '',
+        singleLoginEnabled: singleLoginEnabled,
+      ),
     );
-    if (loginResp.statusCode != 200) {
-      throw const ApiError(reason: FailReason.errorRoaming);
-    }
-
-    if (!_applyAuthenticatedPageContext(
-      pageUri: loginResp.realUri,
-      pageSource: loginResp.data?.toString() ?? '',
-    )) {
-      await _extractCSRFToken();
-    }
+    await _establishLearnSession(callback);
   }
 
   /// Login using an SSO ticket obtained from WebView.
@@ -475,15 +454,21 @@ class Learn2018Helper implements LearningReadApi {
   /// This is used by the WebView login flow: the WebView handles SSO
   /// authentication, we intercept the roaming ticket, then use Dio to
   /// establish the API session.
-  Future<void> loginWithTicket(String ticket) async {
+  Future<void> loginWithTicket(String ticket) =>
+      loginWithRoamingCallback(Uri.parse(urls.learnAuthRoam(ticket)));
+
+  Future<void> loginWithRoamingCallback(Uri callback) async {
+    if (!urls.isLearnRoamingCallback(callback)) {
+      throw const ApiError(reason: FailReason.invalidResponse);
+    }
+    _campusSessionGeneration++;
     _lastCampusIdentityAttempt = null;
     _campusApi.invalidateSession();
-    debugPrint('[LearnX] loginWithTicket: starting roam...');
-    final roamResp = await _followRedirectsManually(urls.learnAuthRoam(ticket));
-    debugPrint(
-      '[LearnX] loginWithTicket: roam done, '
-      'status=${roamResp.statusCode}',
-    );
+    await _establishLearnSession(callback);
+  }
+
+  Future<void> _establishLearnSession(Uri callback) async {
+    final roamResp = await _followRedirectsManually(callback.toString());
     if (roamResp.statusCode != 200) {
       throw const ApiError(reason: FailReason.errorRoaming);
     }
@@ -493,7 +478,7 @@ class Learn2018Helper implements LearningReadApi {
     )) {
       await _extractCSRFToken();
     }
-    debugPrint('[LearnX] loginWithTicket: complete');
+    _campusVerificationPending = false;
   }
 
   /// Attempt to restore a learn session from currently persisted cookies.
@@ -507,22 +492,11 @@ class Learn2018Helper implements LearningReadApi {
         urls.learnStudentCourseListPage(),
       );
       final pageSource = resp.data?.toString() ?? '';
-      final authenticated = _applyAuthenticatedPageContext(
-        pageUri: resp.realUri,
-        pageSource: pageSource,
-      );
-      if (!authenticated) {
-        debugPrint(
-          '[LearnX] attemptSilentSessionRecovery: unauthenticated response '
-          'status=${resp.statusCode}, url=${resp.realUri}, '
-          'looksLikeIdentity=${looksLikeIdentityLoginPage(pageSource)}, '
-          'preview=${_authResponsePreview(pageSource)}',
-        );
-      }
-      if (resp.statusCode != 200 || !authenticated) {
-        return false;
-      }
-      return true;
+      return resp.statusCode == 200 &&
+          _applyAuthenticatedPageContext(
+            pageUri: resp.realUri,
+            pageSource: pageSource,
+          );
     } catch (_) {
       return false;
     }
@@ -612,12 +586,13 @@ class Learn2018Helper implements LearningReadApi {
     final pageSource = courseListResp.data.toString();
     debugPrint(
       '[LearnX] _extractCSRFToken: page length=${pageSource.length}, '
-      'status=${courseListResp.statusCode}, url=${courseListResp.realUri}',
+      'status=${courseListResp.statusCode}',
     );
-    if (!_applyAuthenticatedPageContext(
-      pageUri: courseListResp.realUri,
-      pageSource: pageSource,
-    )) {
+    if (courseListResp.statusCode != 200 ||
+        !_applyAuthenticatedPageContext(
+          pageUri: courseListResp.realUri,
+          pageSource: pageSource,
+        )) {
       throw const ApiError(reason: FailReason.invalidResponse);
     }
   }
@@ -650,18 +625,26 @@ class Learn2018Helper implements LearningReadApi {
     }
   }
 
-  String? _extractRoamingTicket(String responseBody) {
-    final doc = html_parser.parse(responseBody);
-    for (final anchor in doc.querySelectorAll('a')) {
-      final href = anchor.attributes['href'];
-      if (href == null || href.isEmpty) {
-        continue;
-      }
-      final uri = Uri.tryParse(href);
-      final ticket = uri?.queryParameters['ticket'];
-      if (ticket != null && ticket.isNotEmpty) {
-        return ticket;
-      }
+  Uri? _identityCallback(Response response) {
+    final status = response.statusCode ?? 0;
+    final base = effectiveResponseUri(response);
+    if (base.scheme != 'https' || base.origin != urls.idPrefix) return null;
+    final location = response.headers.value('location');
+    final Iterable<String> links;
+    if (status >= 300 && status < 400 && location != null) {
+      links = [location];
+    } else if (status == 200) {
+      links = html_parser
+          .parse(response.data?.toString() ?? '')
+          .querySelectorAll('a[href]')
+          .map((anchor) => anchor.attributes['href']!);
+    } else {
+      return null;
+    }
+    for (final link in links) {
+      final href = Uri.tryParse(link.trim());
+      final callback = href == null ? null : base.resolveUri(href);
+      if (urls.isLearnRoamingCallback(callback)) return callback;
     }
     return null;
   }
@@ -843,40 +826,45 @@ class Learn2018Helper implements LearningReadApi {
     String startDate,
     String endDate, {
     bool graduate = false,
-  }) async {
-    final resolvedStartDate = _normalizeRegistrarDateParam(startDate);
-    final resolvedEndDate = _normalizeRegistrarDateParam(endDate);
-    final generation = ++_campusRequestGeneration;
+  }) => _trackCampusVerification(
+    () => _campusApi.getCalendar(
+      _normalizeRegistrarDateParam(startDate),
+      _normalizeRegistrarDateParam(endDate),
+      graduate: graduate,
+    ),
+  );
 
-    try {
-      final result = await _campusApi.getCalendar(
-        resolvedStartDate,
-        resolvedEndDate,
-        graduate: graduate,
+  Future<void> establishCampusSession({bool allowCredentialRecovery = true}) =>
+      _trackCampusVerification(
+        () =>
+            (allowCredentialRecovery
+                    ? _campusApi
+                    : _createRegistrar(allowCredentialRecovery: false))
+                .establishSession(),
       );
-      if (generation == _campusRequestGeneration) {
-        _onCampusVerificationChanged?.call(false);
-      }
+
+  Future<T> _trackCampusVerification<T>(Future<T> Function() operation) async {
+    final session = _campusSessionGeneration;
+    final request = ++_campusRequestGeneration;
+    try {
+      final result = await operation();
+      _recordCampusVerification(false, session, request);
       return result;
     } on RegistrarException catch (error) {
-      if (generation == _campusRequestGeneration &&
-          error.failure == RegistrarFailure.identityVerification) {
-        _onCampusVerificationChanged?.call(true);
+      if (error.failure == RegistrarFailure.identityVerification) {
+        _recordCampusVerification(true, session, request);
       }
       rethrow;
     }
   }
 
-  Future<void> establishCampusSession({
-    bool allowCredentialRecovery = true,
-  }) async {
-    final generation = ++_campusRequestGeneration;
-    await (allowCredentialRecovery
-            ? _campusApi
-            : _createRegistrar(allowCredentialRecovery: false))
-        .establishSession();
-    if (generation == _campusRequestGeneration) {
-      _onCampusVerificationChanged?.call(false);
+  void _recordCampusVerification(bool required, int session, int request) {
+    if (session != _campusSessionGeneration) return;
+    // A queued week must respect an earlier challenge even if only the latest
+    // request can publish a verification banner.
+    _campusVerificationPending = required;
+    if (request == _campusRequestGeneration) {
+      _onCampusVerificationChanged?.call(required);
     }
   }
 
@@ -898,6 +886,7 @@ class Learn2018Helper implements LearningReadApi {
   );
 
   Future<Response<String>?> _authenticateCampusIdentity(Uri loginUri) async {
+    if (_campusVerificationPending) return null;
     final provider = _campusCredentialProvider ?? _provider;
     if (provider == null) return null;
     final previous = _lastCampusIdentityAttempt;

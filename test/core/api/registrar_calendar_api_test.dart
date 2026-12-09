@@ -12,11 +12,59 @@ import 'package:learn_y/core/api/utils.dart';
 
 void main() {
   test(
-    'single-login second factor preserves identity cookies without another password',
+    'calendar retries reuse the campus session after timeout and HTTP 502',
+    () async {
+      final dio = Dio();
+      addTearDown(() => dio.close());
+      var tickets = 0;
+      var dataReads = 0;
+      dio.httpClientAdapter = _Adapter((options, _) {
+        if (options.uri.path == '/j_acegi_login.do') {
+          return _response('authorized');
+        }
+        switch (++dataReads) {
+          case 1:
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.receiveTimeout,
+            );
+          case 2:
+            return ResponseBody.fromString('', 502);
+          default:
+            return _response('$jsonpExtractorName([])');
+        }
+      });
+      final api = RegistrarCalendarApi(
+        dio: dio,
+        fetchTicket: () async => 'sample-${++tickets}',
+      );
+      await expectLater(
+        api.getCalendar('20261207', '20261213'),
+        throwsA(isA<DioException>()),
+      );
+      await expectLater(
+        api.getCalendar('20261207', '20261213'),
+        throwsA(
+          isA<RegistrarException>().having(
+            (error) => error.failure,
+            'failure',
+            RegistrarFailure.unavailable,
+          ),
+        ),
+      );
+      expect(await api.getCalendar('20261207', '20261213'), isEmpty);
+      expect(tickets, 1);
+    },
+  );
+  test(
+    'single-login second factor pauses queued weeks until campus verification succeeds',
     () async {
       var formLoads = 0;
+      var credentialReads = 0;
       var shortcutPosts = 0;
       var passwordPosts = 0;
+      var campusReady = false;
+      final flags = <bool>[];
       final jar = CookieJar();
       final identityUri = Uri.parse('https://id.tsinghua.edu.cn/');
       await jar.saveFromResponse(identityUri, [
@@ -25,12 +73,16 @@ void main() {
       final helper = Learn2018Helper(
         config: HelperConfig(
           cookieJar: jar,
-          campusCredentialProvider: () async => const Credential(
-            username: 'student',
-            password: 'password',
-            fingerPrint: 'browser',
-            fingerGenPrint: 'trusted',
-          ),
+          onCampusVerificationChanged: flags.add,
+          campusCredentialProvider: () async {
+            credentialReads++;
+            return const Credential(
+              username: 'student',
+              password: 'password',
+              fingerPrint: 'browser',
+              fingerGenPrint: 'trusted',
+            );
+          },
         ),
       )..setCSRFToken('learn-token');
       addTearDown(() => helper.dio.close());
@@ -38,9 +90,11 @@ void main() {
         final uri = options.uri;
         if (uri.host == 'learn.tsinghua.edu.cn') return _response('ticket');
         if (uri.path == '/j_acegi_login.do') {
-          return _redirect(
-            'https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/campus/0',
-          );
+          return campusReady
+              ? _response('authorized')
+              : _redirect(
+                  'https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/campus/0',
+                );
         }
         if (uri.path.contains('/login/form/')) {
           formLoads++;
@@ -60,22 +114,30 @@ void main() {
           passwordPosts++;
           return _response('<title>二次认证</title>');
         }
-        return _response('unexpected');
+        return _response('$jsonpExtractorName([])');
       });
-      await expectLater(
-        helper.getCalendar('2026-09-14', '2026-09-20'),
-        throwsA(
-          isA<RegistrarException>().having(
-            (error) => error.failure,
-            'failure',
-            RegistrarFailure.identityVerification,
-          ),
+      final challenge = throwsA(
+        isA<RegistrarException>().having(
+          (error) => error.failure,
+          'failure',
+          RegistrarFailure.identityVerification,
         ),
       );
+      await Future.wait([
+        expectLater(helper.getCalendar('2026-09-14', '2026-10-04'), challenge),
+        expectLater(helper.getCalendar('2026-10-05', '2026-10-25'), challenge),
+      ]);
+      expect(flags, [true]);
+      expect(credentialReads, 1);
       expect(shortcutPosts, 1);
       expect(passwordPosts, 0);
-      expect(formLoads, 2);
+      expect(formLoads, 3);
       expect((await jar.loadForRequest(identityUri)).single.value, 'existing');
+
+      campusReady = true;
+      expect(await helper.getCalendar('2026-10-05', '2026-10-25'), isEmpty);
+      expect(flags, [true, false]);
+      expect(credentialReads, 1);
     },
   );
   for (final failurePage in ['sso_fail.jsp', 'timeout.jsp']) {

@@ -12,6 +12,7 @@ enum FailReason {
   noCredential('no credential provided'),
   errorFetchFromId('could not fetch ticket from id.tsinghua.edu.cn'),
   badCredential('bad credential'),
+  identityVerificationRequired('campus identity verification required'),
   errorRoaming('could not roam to learn.tsinghua.edu.cn'),
   notLoggedIn('not logged in or login timeout'),
   notImplemented('not implemented'),

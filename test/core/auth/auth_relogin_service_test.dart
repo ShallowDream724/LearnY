@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,35 +97,41 @@ void main() {
     );
 
     test(
-      'tryRelogin repairs legacy trusted-browser credential missing fingerGenPrint3',
+      'tryRelogin reuses legacy trusted-browser fields with ordinary login',
       () async {
         final storage = _MemorySecureStorage();
         final vault = CredentialVault(storage);
         final apiClient = _RecordingLearnHelper();
         final service = AuthReloginService(vault);
 
-        await vault.save(
-          const StoredCredential(
-            username: '2024000000',
-            password: 'secret',
-            fingerPrint: 'fp',
-            fingerGenPrint: 'trusted-token',
-            deviceName: 'Android,LearnY',
-            singleLoginEnabled: true,
-          ),
+        await storage.write(
+          key: 'learny.auth.auto_relogin_credential',
+          value: jsonEncode({
+            'username': '2024000000',
+            'password': 'secret',
+            'fingerPrint': 'fp',
+            'fingerGenPrint': 'trusted-token',
+            'deviceName': 'Android,LearnY',
+            'singleLoginEnabled': true,
+          }),
         );
 
         final didRelogin = await service.tryRelogin(apiClient);
 
         expect(didRelogin.succeeded, isTrue);
         expect(apiClient.calls, hasLength(1));
-        expect(apiClient.calls.single.fingerGenPrint, 'trusted-token');
-        expect(apiClient.calls.single.fingerGenPrint3, 'trusted-token');
-        expect(apiClient.calls.single.singleLoginEnabled, isTrue);
+        final login = apiClient.calls.single;
+        expect(login.username, '2024000000');
+        expect(login.password, 'secret');
+        expect(login.fingerPrint, 'fp');
+        expect(login.fingerGenPrint, 'trusted-token');
+        expect(login.fingerGenPrint3, 'trusted-token');
+        expect(login.deviceName, 'Android,LearnY');
+        expect(login.singleLoginEnabled, isFalse);
       },
     );
 
-    test('tryRelogin forwards trusted-browser singleLogin flag', () async {
+    test('tryRelogin forwards a stored identity checkbox selection', () async {
       final storage = _MemorySecureStorage();
       final vault = CredentialVault(storage);
       final apiClient = _RecordingLearnHelper();

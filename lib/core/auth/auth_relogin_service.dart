@@ -183,7 +183,7 @@ class AuthReloginService {
         attemptCount: attemptCount,
         usedTrustedBrowser: usesTrustedBrowser,
       );
-    } catch (error, stackTrace) {
+    } catch (error) {
       final result = AuthReloginResult.fromError(
         error,
         attemptCount: attemptCount,
@@ -194,8 +194,6 @@ class AuthReloginService {
         '(attempt=$attemptCount, stage=${result.failureStage?.name}, '
         'reason=${result.reason?.name ?? 'unknown'})',
       );
-      debugPrint('$error');
-      debugPrint('$stackTrace');
       return result;
     }
   }

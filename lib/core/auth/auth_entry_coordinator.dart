@@ -35,16 +35,15 @@ class AuthEntryCoordinator {
     await _onLoginSuccess(username);
   }
 
-  Future<AuthEntryResult> consumeTicket({
+  Future<AuthEntryResult> consumeRoamingCallback({
     required AuthEntryRequest request,
-    required String ticket,
+    required Uri callback,
     AutoReloginEnrollmentPayload? enrollmentPayload,
     Future<void> Function()? completeCampusSession,
     bool deferLoginCompletion = false,
   }) async {
-    final username = await _sessionBootstrapper.establishSessionFromTicket(
-      ticket,
-    );
+    final username = await _sessionBootstrapper
+        .establishSessionFromRoamingCallback(callback);
     return _finishRequest(
       request: request,
       username: username,

@@ -11,9 +11,14 @@ import 'identity_auth_web_surface.dart';
 
 class WindowsIdentityAuthWebSurfaceController
     implements IdentityAuthWebSurfaceController {
-  WindowsIdentityAuthWebSurfaceController(this._callbacks);
+  WindowsIdentityAuthWebSurfaceController(
+    this._callbacks, {
+    this.initializeEnvironment =
+        _WindowsIdentityAuthWebEnvironment.ensureInitialized,
+  });
 
   final IdentityAuthWebCallbacks _callbacks;
+  final Future<IdentityAuthWebAvailability> Function() initializeEnvironment;
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
 
@@ -22,21 +27,30 @@ class WindowsIdentityAuthWebSurfaceController
 
   @override
   Future<IdentityAuthWebAvailability> initialize() async {
-    final availability =
-        await _WindowsIdentityAuthWebEnvironment.ensureInitialized();
+    final availability = await initializeEnvironment();
     if (!availability.isAvailable) {
       return availability;
     }
 
     final controller = WebviewController();
-    await controller.initialize();
-    await controller.setPopupWindowPolicy(WebviewPopupWindowPolicy.sameWindow);
-    await controller.setBackgroundColor(Colors.white);
+    try {
+      await controller.initialize();
+      await controller.setPopupWindowPolicy(
+        WebviewPopupWindowPolicy.sameWindow,
+      );
+      await controller.setBackgroundColor(Colors.white);
+    } catch (_) {
+      try {
+        await controller.dispose();
+      } catch (_) {}
+      return const IdentityAuthWebAvailability.unavailable('无法启动身份认证窗口');
+    }
 
     _subscriptions.add(
       controller.url.listen((url) {
         _currentUrl = url;
-        if (_callbacks.onNavigationRequest(url)) {
+        // WebView2 reports source changes after the navigation starts.
+        if (_callbacks.onNavigationRequest(url, canPreventNavigation: false)) {
           unawaited(_stopNavigationSilently());
         }
       }),
@@ -99,11 +113,6 @@ class WindowsIdentityAuthWebSurfaceController
   @override
   Future<Object?> runJavaScriptReturningResult(String script) async {
     return _controller?.executeScript(script);
-  }
-
-  @override
-  Future<String?> getCurrentCookieHeader() async {
-    return getCookieHeaderForUrl(_currentUrl);
   }
 
   @override

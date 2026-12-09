@@ -102,7 +102,9 @@ class AuthReloginResult {
     }
 
     return switch (reason) {
-      FailReason.noCredential || FailReason.badCredential => false,
+      FailReason.noCredential ||
+      FailReason.badCredential ||
+      FailReason.identityVerificationRequired => false,
       _ => failureStage != AuthReloginFailureStage.trustedBrowserState,
     };
   }
@@ -119,6 +121,7 @@ class AuthReloginResult {
 
     return switch (reason) {
       FailReason.badCredential => '自动重新登录验证失败：统一身份账号或密码不正确',
+      FailReason.identityVerificationRequired => '学校要求二次认证，请在统一身份认证页面完成验证',
       FailReason.errorRoaming => '自动重新登录验证失败：学堂会话建立失败，请稍后重试',
       FailReason.errorFetchFromId => '自动重新登录验证失败：统一身份认证验证失败，请稍后重试',
       _ when failureStage == AuthReloginFailureStage.trustedBrowserState =>
@@ -134,6 +137,9 @@ class AuthReloginResult {
   String get sessionExpiredMessage {
     if (succeeded) {
       return '会话已恢复';
+    }
+    if (reason == FailReason.identityVerificationRequired) {
+      return '学校要求二次认证，请重新登录以继续访问学堂';
     }
 
     return switch (failureStage ?? AuthReloginFailureStage.unknown) {
@@ -447,6 +453,7 @@ String describeAuthReloginFailure({
   return switch (reason) {
     FailReason.noCredential => '安全凭据缺失',
     FailReason.badCredential => '统一身份认证（账号或密码无效）',
+    FailReason.identityVerificationRequired => '统一身份二次认证',
     FailReason.errorFetchFromId => '统一身份认证',
     FailReason.errorRoaming || FailReason.notLoggedIn => '学堂会话建立',
     FailReason.invalidResponse ||
@@ -468,7 +475,9 @@ String describeAuthReloginFailure({
 AuthReloginFailureStage _mapFailReasonToStage(FailReason reason) {
   return switch (reason) {
     FailReason.noCredential => AuthReloginFailureStage.credentialUnavailable,
-    FailReason.badCredential || FailReason.errorFetchFromId =>
+    FailReason.badCredential ||
+    FailReason.errorFetchFromId ||
+    FailReason.identityVerificationRequired =>
       AuthReloginFailureStage.identityAuthentication,
     FailReason.errorRoaming ||
     FailReason.notLoggedIn => AuthReloginFailureStage.learnSessionBootstrap,

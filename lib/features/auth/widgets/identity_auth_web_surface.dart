@@ -6,7 +6,8 @@ import 'identity_auth_web_surface_windows.dart';
 
 typedef IdentityAuthPageStartedCallback = void Function(String url);
 typedef IdentityAuthPageFinishedCallback = Future<void> Function(String url);
-typedef IdentityAuthNavigationRequestCallback = bool Function(String url);
+typedef IdentityAuthNavigationRequestCallback =
+    bool Function(String url, {required bool canPreventNavigation});
 typedef IdentityAuthJavaScriptMessageCallback = void Function(Object message);
 
 class IdentityAuthWebCallbacks {
@@ -63,8 +64,6 @@ abstract class IdentityAuthWebSurfaceController {
   Future<void> runJavaScript(String script);
 
   Future<Object?> runJavaScriptReturningResult(String script);
-
-  Future<String?> getCurrentCookieHeader();
 
   Future<String?> getCookieHeaderForUrl(String url);
 

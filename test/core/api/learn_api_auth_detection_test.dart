@@ -128,6 +128,14 @@ void main() {
     test(
       'HTTP 200 expiry restores login and resumes data with token "$initialToken"',
       () async {
+        // Independent fixtures: the browser observed /f/, older identity
+        // deployments used /b/. A synthetic ticket and extra query exercise
+        // the full callback without depending on the application's URL builder.
+        final prefix = initialToken.isEmpty ? 'f' : 'b';
+        final callback = Uri.parse(
+          'https://learn.tsinghua.edu.cn/$prefix/'
+          'j_spring_security_thauth_roaming_entry?ticket=demo%2B%26&state=sample',
+        );
         var recoveries = 0;
         var signedIn = false;
         var pageRequests = 0;
@@ -151,15 +159,24 @@ void main() {
             );
           }
           if (request.uri.toString() == urls.idLoginCheckSingle()) {
+            if (initialToken.isEmpty) {
+              return ResponseBody.fromString(
+                '<a href="https://example.org/tool?ticket=unrelated">other</a>'
+                '<a href="${callback.toString().replaceAll('&', '&amp;')}">继续</a>',
+                200,
+              );
+            }
             return ResponseBody.fromString(
               '',
               302,
               headers: {
-                'location': [urls.learnAuthRoam('test-ticket')],
+                'location': [callback.toString()],
               },
             );
           }
           if (request.uri.path.contains('thauth_roaming_entry')) {
+            expect(request.uri, callback);
+            expect(signedIn, isFalse, reason: 'Only redeem the callback once');
             signedIn = true;
             return ResponseBody.fromString(
               '',
@@ -193,6 +210,24 @@ void main() {
       },
     );
   }
+
+  test(
+    'a bare ticket uses the current Learn entry and remains one query value',
+    () async {
+      final helper = Learn2018Helper();
+      addTearDown(() => helper.dio.close());
+      var requests = 0;
+      helper.dio.httpClientAdapter = _Adapter((options) async {
+        requests++;
+        expect(options.uri.path, '/f/j_spring_security_thauth_roaming_entry');
+        expect(options.uri.queryParameters, {'ticket': '+demo&part#1'});
+        return ResponseBody.fromString(_authenticatedPage, 200);
+      });
+      await helper.loginWithTicket('+demo&part#1');
+      expect(helper.getCSRFToken(), 'fresh-csrf');
+      expect(requests, 1);
+    },
+  );
 
   test(
     'late expired responses reuse the recovered session without another login',
@@ -291,6 +326,31 @@ void main() {
     await expectLater(helper.getSemesterIdList(), throwsA(isA<DioException>()));
     expect(recoveries, 0);
   });
+
+  test(
+    'the identity challenge stops cold relogin before Learn is contacted',
+    () async {
+      final helper = Learn2018Helper();
+      addTearDown(() => helper.dio.close());
+      var formLoads = 0;
+      helper.dio.httpClientAdapter = _Adapter((request) async {
+        expect(request.uri.toString(), urls.idLogin());
+        formLoads++;
+        return ResponseBody.fromString('<html><title>二次认证</title></html>', 200);
+      });
+      await expectLater(
+        helper.login('student', 'example', 'sample'),
+        throwsA(
+          isA<ApiError>().having(
+            (error) => error.reason,
+            'reason',
+            FailReason.identityVerificationRequired,
+          ),
+        ),
+      );
+      expect(formLoads, 1);
+    },
+  );
 }
 
 // Minimal, sanitized structures from the actual unauthenticated school pages.

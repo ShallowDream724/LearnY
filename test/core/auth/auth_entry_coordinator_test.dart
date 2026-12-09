@@ -141,14 +141,14 @@ void main() {
             completions++;
           },
         );
-        final result = await coordinator.consumeTicket(
+        final result = await coordinator.consumeRoamingCallback(
           request: const AuthEntryRequest.enableAutoRelogin(
             input: AutoReloginSetupInput(
               username: 'account',
               password: 'password',
             ),
           ),
-          ticket: 'ST',
+          callback: _roamingCallback,
           enrollmentPayload: const AutoReloginEnrollmentPayload(
             username: 'account',
             password: 'password',
@@ -184,8 +184,9 @@ void main() {
         );
         var completions = 0;
         final completionEvents = <String>[];
+        final bootstrapper = _FakeBootstrapper(username: 'student');
         final coordinator = AuthEntryCoordinator(
-          sessionBootstrapper: _FakeBootstrapper(username: 'student'),
+          sessionBootstrapper: bootstrapper,
           authReloginService: service,
           autoReloginCapabilityStore: store,
           onLoginSuccess: (_) async {
@@ -193,11 +194,12 @@ void main() {
             completionEvents.add('login');
           },
         );
-        await coordinator.consumeTicket(
+        await coordinator.consumeRoamingCallback(
           request: const AuthEntryRequest.loginOnly(),
-          ticket: 'ST',
+          callback: _roamingCallback,
           deferLoginCompletion: true,
         );
+        expect(bootstrapper.roamingCallback, _roamingCallback);
         expect(completions, 0);
         final result = await coordinator.configureAutoReloginForExistingSession(
           username: 'student',
@@ -249,14 +251,14 @@ void main() {
           },
         );
 
-        final result = await coordinator.consumeTicket(
+        final result = await coordinator.consumeRoamingCallback(
           request: AuthEntryRequest.loginAndEnableAutoRelogin(
             input: const AutoReloginSetupInput(
               username: '2024000000',
               password: 'secret',
             ),
           ),
-          ticket: 'ST-1',
+          callback: _roamingCallback,
           enrollmentPayload: const AutoReloginEnrollmentPayload(
             username: '2024000000',
             password: 'secret',
@@ -309,14 +311,14 @@ void main() {
         },
       );
 
-      final result = await coordinator.consumeTicket(
+      final result = await coordinator.consumeRoamingCallback(
         request: AuthEntryRequest.loginAndEnableAutoRelogin(
           input: const AutoReloginSetupInput(
             username: '2024000000',
             password: 'secret',
           ),
         ),
-        ticket: 'ST-1',
+        callback: _roamingCallback,
         enrollmentPayload: const AutoReloginEnrollmentPayload(
           username: '2024000000',
           password: 'secret',
@@ -385,6 +387,11 @@ void main() {
   });
 }
 
+final _roamingCallback = Uri.parse(
+  'https://learn.tsinghua.edu.cn/f/j_spring_security_thauth_roaming_entry?'
+  'ticket=ST-1&service=%2Fcourses',
+);
+
 class _FakeBootstrapper extends SsoSessionBootstrapper {
   _FakeBootstrapper({required this.username})
     : super(Learn2018Helper(), SsoCookieBridge(Learn2018Helper()));
@@ -392,9 +399,12 @@ class _FakeBootstrapper extends SsoSessionBootstrapper {
   final String username;
 
   @override
-  Future<String> establishSessionFromTicket(String ticket) async {
+  Future<String> establishSessionFromRoamingCallback(Uri callback) async {
+    roamingCallback = callback;
     return username;
   }
+
+  Uri? roamingCallback;
 
   @override
   Future<String> establishFallbackSession({

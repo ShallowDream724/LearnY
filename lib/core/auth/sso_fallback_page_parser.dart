@@ -1,5 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/enums.dart';
+import '../api/session_page_detection.dart';
+import '../api/urls.dart' as urls;
+
+final _learnHomePaths = {
+  for (final role in CourseType.values)
+    Uri.parse(urls.learnHomepage(role)).path,
+};
+
+bool isLearnFallbackPageUri(Uri? uri) {
+  if (uri == null || !isLearnAssetUri(uri) || isIdentityLoginUri(uri)) {
+    return false;
+  }
+  final path = uri.path;
+  return _learnHomePaths.contains(path.endsWith('/') ? path : '$path/');
+}
+
 class SsoFallbackPageSnapshot {
   const SsoFallbackPageSnapshot({
     required this.csrfToken,
@@ -22,8 +39,16 @@ class SsoFallbackParseException implements Exception {
 class SsoFallbackPageParser {
   const SsoFallbackPageParser();
 
-  SsoFallbackPageSnapshot parse(String rawJavaScriptResult) {
+  SsoFallbackPageSnapshot parse(
+    String rawJavaScriptResult, {
+    required Uri? pageUri,
+  }) {
     final pageSource = _normalizeJavaScriptHtmlResult(rawJavaScriptResult);
+    if (!isLearnFallbackPageUri(pageUri) ||
+        looksLikeIdentityLoginPage(pageSource) ||
+        looksLikeLearnSessionExpiredPage(pageSource)) {
+      throw const SsoFallbackParseException('Fallback: session is not active');
+    }
     final csrfToken = _extractCsrfToken(pageSource);
     if (csrfToken == null || csrfToken.isEmpty) {
       throw const SsoFallbackParseException(

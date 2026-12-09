@@ -6,6 +6,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learn_y/core/api/learn_api.dart';
+import 'package:learn_y/core/auth/auth_relogin_models.dart';
+import 'package:learn_y/core/auth/session_recovery_coordinator.dart';
 import 'package:learn_y/core/database/database.dart';
 import 'package:learn_y/core/files/cached_asset_repository.dart';
 import 'package:learn_y/core/files/file_models.dart';
@@ -84,6 +86,21 @@ void main() {
             false,
           ),
           ('<html><title>登录超时</title></html>', 'html', false, true),
+          ('<html><title>登录页 -清华大学网络学堂</title></html>', 'html', true, false),
+          (
+            '<html><title>课程附件</title>'
+                '<script src="/res/js/common/login.js"></script></html>',
+            'html',
+            true,
+            false,
+          ),
+          (
+            '<html><title>登录页 -清华大学网络学堂</title>'
+                '<script src="/res/js/common/login.js"></script></html>',
+            'html',
+            false,
+            true,
+          ),
         ]) {
           await file.writeAsString(sample.$1);
           final result = await inspector.inspect(
@@ -105,9 +122,57 @@ void main() {
         expect(forbidden.looksLikeSessionExpired, isTrue);
       },
     );
+
+    test('recognizes the public login path only on the Learn origin', () async {
+      final file = await _writeTempFile('<html><title>课程附件</title></html>');
+      addTearDown(() => file.parent.delete(recursive: true));
+
+      for (final (url, expired) in [
+        ('https://learn.tsinghua.edu.cn/f/login?locale=zh', true),
+        ('https://learn.tsinghua.edu.cn/f/login-guide', false),
+        ('http://learn.tsinghua.edu.cn/f/login', false),
+        ('https://learn.tsinghua.edu.cn:8443/f/login', false),
+        ('https://other.tsinghua.edu.cn/f/login', false),
+      ]) {
+        final result = await inspector.inspect(
+          file: file,
+          headers: Headers.fromMap({
+            Headers.contentTypeHeader: ['text/html'],
+          }),
+          statusCode: 200,
+          expectedFileType: 'html',
+          responseUri: Uri.parse(url),
+        );
+        expect(result.isValid, !expired, reason: url);
+        expect(result.looksLikeSessionExpired, expired, reason: url);
+      }
+    });
   });
 
   group('FileDownloadNotifier', () {
+    test('recovers a download redirected to the relative login URL', () async {
+      final recovery = _DownloadSessionRecovery();
+      final fixture = await _DownloadFixture.create(recovery: recovery);
+      addTearDown(fixture.dispose);
+      fixture.api.setCSRFToken('expired-csrf');
+
+      await fixture.notifier.downloadAsset(
+        assetKey: 'asset-1',
+        courseId: 'course-a',
+        downloadUrl: 'https://learn.tsinghua.edu.cn/b/attachment/session-expiry',
+        fileName: 'lecture.pdf',
+        fileType: 'pdf',
+      );
+
+      expect(recovery.calls, 1);
+      final ready = fixture.notifier.getFileState('asset-1');
+      expect(ready.status, DownloadStatus.downloaded);
+      expect(
+        await File(ready.localPath!).readAsString(),
+        'replacement payload',
+      );
+    });
+
     test(
       'transfer progress never publishes an unreadable preview path',
       () async {
@@ -354,6 +419,7 @@ class _DownloadFixture {
 
   static Future<_DownloadFixture> create({
     DownloadedPayloadInspector inspector = const DownloadedPayloadInspector(),
+    SessionRecoveryCoordinator? recovery,
   }) async {
     final database = AppDatabase(NativeDatabase.memory());
     final documentsDirectory = await Directory.systemTemp.createTemp(
@@ -381,6 +447,8 @@ class _DownloadFixture {
         apiClientProvider.overrideWithValue(api),
         fileStorageWorkspaceServiceProvider.overrideWithValue(workspace),
         downloadedPayloadInspectorProvider.overrideWithValue(inspector),
+        if (recovery != null)
+          sessionRecoveryCoordinatorProvider.overrideWithValue(recovery),
       ],
     );
     return _DownloadFixture(
@@ -409,6 +477,20 @@ class _DownloadAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (options.uri.path == '/b/attachment/session-expiry' &&
+        options.uri.queryParameters['_csrf'] != 'fresh-csrf') {
+      return ResponseBody.fromString(
+          '<html><body>请登录</body></html>',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/html'],
+          },
+        )
+        ..redirects = [
+          RedirectRecord(302, 'GET', Uri.parse('/f/redirectByStuOrTeacher')),
+          RedirectRecord(302, 'GET', Uri.parse('login')),
+        ];
+    }
     final payload = options.path.endsWith('/first')
         ? 'first payload'
         : options.path.endsWith('/second')
@@ -432,6 +514,19 @@ class _DownloadAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+class _DownloadSessionRecovery implements SessionRecoveryCoordinator {
+  int calls = 0;
+
+  @override
+  Future<SessionRecoveryResult> recoverSession({
+    required Learn2018Helper apiClient,
+  }) async {
+    calls++;
+    apiClient.setCSRFToken('fresh-csrf');
+    return const SessionRecoveryResult.success(SessionRecoveryMethod.ssoCookie);
+  }
+}
+
 class _RejectingPayloadInspector extends DownloadedPayloadInspector {
   const _RejectingPayloadInspector();
 
@@ -441,6 +536,7 @@ class _RejectingPayloadInspector extends DownloadedPayloadInspector {
     required Headers headers,
     required int? statusCode,
     String? expectedFileType,
+    Uri? responseUri,
   }) async {
     return const DownloadedPayloadValidation.invalid(
       errorMessage: 'invalid replacement',

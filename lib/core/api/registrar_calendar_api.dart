@@ -119,7 +119,11 @@ class RegistrarCalendarApi {
           rethrow;
         }
       } on RegistrarException catch (error) {
-        _sessionEstablished = false;
+        // A busy gateway does not expire the already established session.
+        // A transport exception likewise propagates without changing it.
+        if (error.failure != RegistrarFailure.unavailable) {
+          _sessionEstablished = false;
+        }
         if (error.failure == RegistrarFailure.recoveryDeferred &&
             error.retryAfter != null &&
             attempt == 0) {
@@ -132,9 +136,6 @@ class RegistrarCalendarApi {
         if (error.failure != RegistrarFailure.authorization || attempt == 1) {
           rethrow;
         }
-      } on DioException {
-        _sessionEstablished = false;
-        rethrow;
       }
     }
     throw const RegistrarException(RegistrarFailure.authorization);

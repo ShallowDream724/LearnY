@@ -161,6 +161,33 @@ bool supportsSingleLoginShortcut(String source) {
   });
 }
 
+/// A response to the official identity form can require user interaction
+/// before the school issues a service callback.
+bool requiresIdentityVerification(Response<String> response) {
+  final source = response.requestOptions.uri;
+  if (source.scheme != 'https' ||
+      source.host.isEmpty ||
+      source.origin != urls.idPrefix ||
+      source.userInfo.isNotEmpty) {
+    return false;
+  }
+  final status = response.statusCode ?? 0;
+  if (status >= 300 && status < 400) {
+    final location = response.headers.value('location');
+    final href = location == null ? null : Uri.tryParse(location);
+    if (href == null) return false;
+    final target = source.resolveUri(href);
+    return target.scheme == 'https' &&
+        target.host.isNotEmpty &&
+        target.origin == urls.idPrefix &&
+        target.userInfo.isEmpty &&
+        target.path.startsWith('/b/doubleAuth/');
+  }
+  return status == 200 &&
+      html.parse(response.data ?? '').querySelector('title')?.text.trim() ==
+          '二次认证';
+}
+
 Map<String, String> buildIdentityCheckFormData({
   required String username,
   required String encryptedPassword,
