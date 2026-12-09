@@ -3,6 +3,57 @@
 Local diagnostics for the login, ticket bootstrap, fallback bootstrap, and
 auto-relogin recovery chain.
 
+## 脱敏观察学堂网页登录
+
+在仓库根目录运行以下命令。使用本机 Edge 和本目录已经安装的 `playwright-core`。
+
+```powershell
+node tool/auth_diag/observe_login_flow.mjs
+```
+
+新建的 Edge 私密窗口会打开网络学堂。请在该窗口完成学校登录和验证，随后关闭观察窗口中的各个页面，或在终端按 Ctrl+C。
+
+标准输出是逐行 JSON。`request` 记录请求序号、运行内页面编号、重定向来源、导航或异步调用、固定端点类别和 HTTP 方法。`response` 和 `transport-failure` 用相同的序号表示 HTTP 响应或传输失败。`window` 记录弹窗与打开它的页面。弹窗首个请求可能早于页面框架创建，此时页面编号为 `null`。`learn.other`、`identity.other` 和 `external` 使用固定类别隐藏未知路径与主机。HTTP 200 只表示收到响应，登录结果请以浏览器页面为准。
+
+登录后可在同一窗口检查学期、作业列表和详情、课程文件列表以及教务跳转。普通脚本、图片和样式被过滤，已知的教务日历 JSONP 和文件下载请求可出现在记录中。私密窗口会拒绝保存下载，文件内容不在观测范围内。
+
+脚本仅监听浏览器的网络事件。未审查的 URL、查询值、表单数据、请求头、响应正文、Cookie 和页面内容均不输出；脚本也不生成 HAR、截图、浏览器跟踪和会话文件。私密上下文从空白状态启动，结束时关闭。
+
+`capture_login_context.mjs`、`run_auth_diag.ps1` 等旧探针会采集或重放票据、Cookie 和页面快照。分享本次观察结果时仅使用上述观察器的 JSON，不分享旧探针的 `.out` 或 `.profile`。
+
+离线运行脱敏回归测试：
+
+```powershell
+node --test tool/auth_diag/observe_login_flow.test.mjs
+```
+
+## 本地验证 LearnY 生产接口
+
+在 Windows 上，从仓库根目录打开 PowerShell 并启动验证。在标题为「LearnY 临时接口验证」的 Windows 凭据窗口输入学校账号和密码。
+
+```powershell
+$env:LEARNY_LIVE_CHECK = '1'
+try { flutter test --no-pub --reporter expanded tool/auth_diag/live_school_check.dart }
+finally { Remove-Item Env:LEARNY_LIVE_CHECK }
+```
+
+验证进程从空白会话开始，通过正式客户端的当前学期接口确认登录，随后读取当前课程、样本课程的文件和作业列表，以及上海时间当前周和 2027-01-04 至 17 日的两周教务日历。若教务另需校园身份认证，正式客户端按原有节流逻辑复用本次输入。`manualVerificationRequired` 或教务的 `identityVerification` 表示学校要求交互验证，可用上面的官方网页登录观察作对照。无法识别的统一身份认证响应会标记为 `manualVerificationMayBeRequired`。教务已明确要求验证或授权时，后续日期等待同一次服务授权。网页登录会话独立于验证进程。
+
+登录输入和 Cookie 留在本次进程的内存中。Windows 凭据窗口禁用保存，关闭后清零原生输入缓冲区；工具从空白内存会话启动，验证结束时清除内存会话。终端的 JSON 仅有阶段、状态、计数和耗时，以各阶段 JSON 状态判断结果。教务结果只统计分类字段明确写为「考试」的条目。数字分类编码待核实，明确标签数为 0 时无法据此判断考试有无。
+
+## Windows 交互验证
+
+在仓库根目录构建独立 Debug 入口，然后启动 `LearnY School Check`。这两个命令分别构建和启动，正式应用可继续运行。
+
+```powershell
+flutter build windows --debug --no-pub --target tool/auth_diag/live_school_app.dart
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\auth_diag\run_live_school_app.ps1
+```
+
+点击「开始验证」，在学校页面完成登录和交互验证。需要核对自动重新登录登记时，可显式选择「验证自动重新登录」。临时登记使用原有产品流程和内存凭据，学校提示的信任选择由用户操作。验证使用独立 WebView2 私密控制器、临时目录、内存数据库和内存 Cookie；WebView2 启动时禁止自动保存密码和自动填充。终端实时转发临时结果文件中的阶段、状态、计数及耗时，结果页也显示同一内容。关闭窗口后启动脚本清理临时报表和 WebView2 目录。
+
+文件和作业分别从当前课程中抽样，最多各查六门，遇到第一门有结果的课程即结束该项。`registrarTrace` 记录正式客户端的教务、WebVPN、统一身份及 OAuth 响应。路径只显示固定类别或脱敏模板，HTML 只显示已知页面类别和官方回调链接计数。遇到教务授权失败时，可点击「重新验证教务」，完成学校交互后再查询日期。当前会话在关闭窗口时清除。
+
 ## Registrar Calendar Probe
 
 `capture_calendar_gateway.mjs` opens an isolated Edge profile for manual campus
@@ -111,15 +162,15 @@ inspect its classified report. Keep all cookie exports and browser profiles igno
   Reuses the captured fingerprint fields and fresh credentials to run the real
   login chain end-to-end.
 
-## Safety
+## Legacy Capture Handling
 
 - Headed browser only by default.
 - Manual browser password entry by default.
 - No background polling against learn servers.
 - No automatic retries.
 - Fresh credential submission is at most one extra sequential attempt.
-- Password is never written to disk by the tool.
-- Console and log output mask ticket and cookie values.
+- The legacy browser profile and `capture.json` store live session data,
+  including cookies, tickets, and full URLs. Keep them private and local.
 
 ## Optional modes
 

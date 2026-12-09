@@ -131,6 +131,11 @@ void WebviewWindowsPlugin::HandleMethodCall(
     std::optional<std::wstring> user_data_wpath = std::nullopt;
     std::optional<std::string> user_data_path =
         GetOptionalValue<std::string>(map, "userDataPath");
+    const bool in_private = GetOptionalValue<bool>(map, "inPrivate").value_or(false);
+    if (in_private && (!user_data_path || user_data_path->empty())) {
+      return result->Error(kErrorCodeEnvironmentCreationFailed,
+                           "Private mode requires an explicit data directory");
+    }
     if (user_data_path) {
       user_data_wpath = util::Utf16FromUtf8(*user_data_path);
     } else {
@@ -141,7 +146,8 @@ void WebviewWindowsPlugin::HandleMethodCall(
         GetOptionalValue<std::string>(map, "additionalArguments");
 
     webview_host_ = std::move(WebviewHost::Create(
-        platform_.get(), user_data_wpath, browser_exe_wpath, additional_args));
+        platform_.get(), user_data_wpath, browser_exe_wpath, additional_args,
+        in_private));
     if (!webview_host_) {
       return result->Error(kErrorCodeEnvironmentCreationFailed);
     }
@@ -200,9 +206,10 @@ void WebviewWindowsPlugin::CreateWebviewInstance(
       shared_result = std::move(result);
   webview_host_->CreateWebview(
       hwnd, true, true,
-      [shared_result, this](std::unique_ptr<Webview> webview,
+      [shared_result, this, hwnd](std::unique_ptr<Webview> webview,
                             std::unique_ptr<WebviewCreationError> error) {
         if (!webview) {
+          DestroyWindow(hwnd);
           if (error) {
             return shared_result->Error(
                 kErrorCodeWebviewCreationFailed,

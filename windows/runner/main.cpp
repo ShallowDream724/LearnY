@@ -11,10 +11,18 @@
 
 namespace {
 
+#ifdef LEARNY_SCHOOL_DIAGNOSTIC
+constexpr wchar_t kInstanceMutexName[] = L"Local\\ShallowDream724.LearnY.SchoolDiagnostic";
+constexpr wchar_t kApplicationId[] = L"ShallowDream724.LearnY.SchoolDiagnostic";
+constexpr wchar_t kWindowTitle[] = L"LearnY School Check";
+#else
 constexpr wchar_t kInstanceMutexName[] = L"Local\\ShallowDream724.LearnY";
+constexpr wchar_t kApplicationId[] = L"ShallowDream724.LearnY";
+constexpr wchar_t kWindowTitle[] = L"LearnY";
+#endif
 
 void ActivateExistingWindow() {
-  const HWND window = ::FindWindowW(Win32Window::kClassName, nullptr);
+  const HWND window = ::FindWindowW(Win32Window::kClassName, kWindowTitle);
   if (!window || !::IsWindowVisible(window)) {
     return;  // The first instance will show its window when Flutter is ready.
   }
@@ -45,14 +53,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
+#ifndef LEARNY_SCHOOL_DIAGNOSTIC
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
+#endif
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  ::SetCurrentProcessExplicitAppUserModelID(L"ShallowDream724.LearnY");
+  ::SetCurrentProcessExplicitAppUserModelID(kApplicationId);
 
   flutter::DartProject project(L"data");
 
@@ -64,7 +74,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"LearnY", origin, size)) {
+  if (!window.Create(kWindowTitle, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

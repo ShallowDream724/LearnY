@@ -20,6 +20,14 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
+# Give only the explicitly built diagnostics target a separate native window
+# and instance identity. The ordinary runner and release keep their identity.
+file(STRINGS "${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake"
+  LEARNY_SCHOOL_DIAG_TARGET REGEX "^ *\"FLUTTER_TARGET=tool/auth_diag/live_school_app[.]dart\"$")
+if(LEARNY_SCHOOL_DIAG_TARGET)
+  target_compile_definitions(${BINARY_NAME} PRIVATE "$<$<CONFIG:Debug>:LEARNY_SCHOOL_DIAGNOSTIC>")
+endif()
+
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")

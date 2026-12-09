@@ -40,7 +40,8 @@ class WebviewHost {
       WebviewPlatform* platform,
       std::optional<std::wstring> user_data_directory = std::nullopt,
       std::optional<std::wstring> browser_exe_path = std::nullopt,
-      std::optional<std::string> arguments = std::nullopt);
+      std::optional<std::string> arguments = std::nullopt,
+      bool in_private = false);
 
   void CreateWebview(HWND hwnd, bool offscreen_only, bool owns_window,
                      WebviewCreationCallback callback);
@@ -55,9 +56,11 @@ class WebviewHost {
  private:
   winrt::com_ptr<ABI::Windows::UI::Composition::ICompositor> compositor_;
   wil::com_ptr<ICoreWebView2Environment3> webview_env_;
+  bool in_private_;
 
   WebviewHost(WebviewPlatform* platform,
-              wil::com_ptr<ICoreWebView2Environment3> webview_env);
+              wil::com_ptr<ICoreWebView2Environment3> webview_env,
+              bool in_private);
   void CreateWebViewCompositionController(
       HWND hwnd, CompositionControllerCreationCallback cb);
 };

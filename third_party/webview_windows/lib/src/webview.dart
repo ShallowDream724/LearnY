@@ -66,6 +66,8 @@ class WebviewController extends ValueNotifier<WebviewValue> {
   /// Explicitly initializes the underlying WebView environment
   /// using  an optional [browserExePath], an optional [userDataPath]
   /// and optional Chromium command line arguments [additionalArguments].
+  /// [inPrivate] requires an explicit [userDataPath] and a runtime with
+  /// private controller support. Initialization fails if isolation is unavailable.
   ///
   /// The environment is shared between all WebviewController instances and
   /// can be initialized only once. Initialization must take place before any
@@ -75,12 +77,14 @@ class WebviewController extends ValueNotifier<WebviewValue> {
   static Future<void> initializeEnvironment(
       {String? userDataPath,
       String? browserExePath,
-      String? additionalArguments}) async {
+      String? additionalArguments,
+      bool inPrivate = false}) async {
     return _pluginChannel
         .invokeMethod('initializeEnvironment', <String, dynamic>{
       'userDataPath': userDataPath,
       'browserExePath': browserExePath,
-      'additionalArguments': additionalArguments
+      'additionalArguments': additionalArguments,
+      'inPrivate': inPrivate,
     });
   }
 
