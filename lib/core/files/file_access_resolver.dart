@@ -26,8 +26,11 @@ class FileAccessResolver {
   const FileAccessResolver();
 
   FileAccessDescriptor resolve({required String title, String? fileType}) {
-    final displayName = _buildDisplayName(title: title, fileType: fileType);
-    final storedFileName = _sanitizeFileName(displayName);
+    final displayName = resolveName(
+      title: title,
+      fileType: fileType,
+    ).displayName;
+    final storedFileName = sanitizeFileName(displayName);
     final extension = p
         .extension(storedFileName)
         .replaceFirst('.', '')
@@ -43,7 +46,12 @@ class FileAccessResolver {
     );
   }
 
-  String _buildDisplayName({required String title, String? fileType}) {
+  /// Search needs the same visible name as downloads, without preparing a
+  /// storage path and doing a MIME lookup for every document in the index.
+  ({String displayName, String extension}) resolveName({
+    required String title,
+    String? fileType,
+  }) {
     final rawName = title.trim();
     final safeBase = rawName.isEmpty ? 'file' : rawName;
     final normalizedExtension = FileTypeUtils.extractExt(
@@ -57,12 +65,15 @@ class FileAccessResolver {
 
     if (normalizedExtension.isEmpty ||
         currentExtension == normalizedExtension) {
-      return safeBase;
+      return (displayName: safeBase, extension: currentExtension);
     }
-    return '$safeBase.$normalizedExtension';
+    return (
+      displayName: '$safeBase.$normalizedExtension',
+      extension: normalizedExtension,
+    );
   }
 
-  String _sanitizeFileName(String input) {
+  static String sanitizeFileName(String input) {
     final sanitized = input
         .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')

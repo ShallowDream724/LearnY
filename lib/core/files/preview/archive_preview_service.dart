@@ -5,9 +5,13 @@ import 'package:archive/archive_io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../file_access_resolver.dart';
 import '../file_preview_registry.dart';
 import 'archive_entry_name_decoder.dart';
+import 'archive_source.dart';
 import 'file_preview_models.dart';
+import 'rar_archive_source.dart';
+import 'zip_archive_source.dart';
 import '../../services/file_storage_workspace_service.dart';
 
 part 'archive_preview_worker.dart';
@@ -45,6 +49,7 @@ class ArchivePreviewService {
   static final _containerOperations = <String, Future<void>>{};
   static final _entryOperations = <String, Future<String>>{};
   static final _courseClears = <String, Future<void>>{};
+  static ({String root, DateTime time})? _lastSweep;
 
   _ArchivePreviewWorker get _worker => _ArchivePreviewWorker(
     nameDecoder: _nameDecoder,
@@ -57,23 +62,37 @@ class ArchivePreviewService {
     required String localPath,
     ArchiveNameDecodingMode nameDecodingMode = ArchiveNameDecodingMode.standard,
   }) async {
-    await cleanupStaleExtractionCaches();
-
-    final sourceFile = File(localPath);
-    final compressedSizeBytes = await sourceFile.length();
-    final worker = _worker;
-    final context = await _inspectArchiveInWorker(
-      worker,
+    await _cleanupIfDue();
+    final document = await _inspectArchiveInWorker(
+      _worker,
       localPath,
       nameDecodingMode,
+      _registry,
     );
+    return ArchivePreparedFilePreview(
+      descriptor: descriptor,
+      document: document,
+    );
+  }
 
+  // Called in the worker. Building and sorting thousands of entries on the
+  // UI isolate can delay both the loading animation and back navigation.
+  static ArchivePreviewDocument _buildDocument({
+    required FilePreviewRegistry registry,
+    required _ArchiveInspection context,
+    required int compressedSizeBytes,
+    required int totalUncompressedBytes,
+    required int maxEntries,
+    required ArchiveNameDecodingMode nameDecodingMode,
+  }) {
     final entriesByPath = <String, ArchivePreviewEntry>{};
-    var totalUncompressedBytes = 0;
 
     void putDirectory(String path) {
       if (path.isEmpty || entriesByPath.containsKey(path)) {
         return;
+      }
+      if (entriesByPath.length >= maxEntries) {
+        throw const FormatException('压缩包目录过多，暂不支持内置浏览');
       }
       final parentPath = _parentArchivePath(path);
       entriesByPath[path] = ArchivePreviewEntry(
@@ -96,16 +115,16 @@ class ArchivePreviewService {
       }
 
       final parts = normalizedPath.split('/');
-      for (var index = 1; index < parts.length; index += 1) {
-        putDirectory(parts.take(index).join('/'));
+      var parent = '';
+      for (var index = 0; index < parts.length - 1; index += 1) {
+        parent = parent.isEmpty ? parts[index] : '$parent/${parts[index]}';
+        putDirectory(parent);
+      }
+      if (entriesByPath.length >= maxEntries) {
+        throw const FormatException('压缩包条目过多，暂不支持内置浏览');
       }
 
-      totalUncompressedBytes += file.size;
-      if (totalUncompressedBytes > maxInspectableBytes) {
-        throw const FormatException('压缩包展开后体积过大，暂不支持内置浏览');
-      }
-
-      final previewDescriptor = _registry.describe(
+      final previewDescriptor = registry.describe(
         fileName: p.posix.basename(normalizedPath),
       );
       entriesByPath[normalizedPath] = ArchivePreviewEntry(
@@ -115,7 +134,7 @@ class ArchivePreviewService {
         depth: _archivePathDepth(normalizedPath),
         isDirectory: false,
         uncompressedSizeBytes: file.size,
-        compressedSizeBytes: 0,
+        compressedSizeBytes: file.packedSize,
         previewDescriptor: previewDescriptor,
         childCount: 0,
         archiveFileIndex: file.fileIndex,
@@ -155,17 +174,14 @@ class ArchivePreviewService {
         .where((entry) => entry.isDirectory)
         .length;
 
-    return ArchivePreparedFilePreview(
-      descriptor: descriptor,
-      document: ArchivePreviewDocument(
-        entries: sortedEntries,
-        fileCount: fileCount,
-        directoryCount: directoryCount,
-        compressedSizeBytes: compressedSizeBytes,
-        uncompressedSizeBytes: totalUncompressedBytes,
-        nameDecodingMode: nameDecodingMode,
-        canCompatibilityOpen: context.canCompatibilityOpen,
-      ),
+    return ArchivePreviewDocument(
+      entries: sortedEntries,
+      fileCount: fileCount,
+      directoryCount: directoryCount,
+      compressedSizeBytes: compressedSizeBytes,
+      uncompressedSizeBytes: totalUncompressedBytes,
+      nameDecodingMode: nameDecodingMode,
+      canCompatibilityOpen: context.canCompatibilityOpen,
     );
   }
 
@@ -183,8 +199,6 @@ class ArchivePreviewService {
       );
     }
 
-    await cleanupStaleExtractionCaches();
-
     final directory = await _containerCacheDirectory(
       courseId: courseId,
       containerAssetKey: containerAssetKey,
@@ -195,16 +209,24 @@ class ArchivePreviewService {
     final existing = _entryOperations[operationKey];
     if (existing != null) return existing;
     final worker = _worker;
-    final operation = _withContainerOperation(
-      directory.path,
-      () => _materializeArchiveInWorker(
+    final operation = _withContainerOperation(directory.path, () async {
+      // Reading a cached PDF must preserve its edition and page position.
+      if (await _canReuseEntry(
+        outputPath,
+        entry.uncompressedSizeBytes,
+        containerLocalPath,
+      )) {
+        return outputPath;
+      }
+      return _materializeArchiveInWorker(
         worker,
         containerLocalPath,
         directory.path,
         entry.path,
         entry.archiveFileIndex,
-      ),
-    );
+        entry.uncompressedSizeBytes,
+      );
+    });
     _entryOperations[operationKey] = operation;
     try {
       return await operation;
@@ -310,19 +332,39 @@ class ArchivePreviewService {
     return entries;
   }
 
-  Future<void> cleanupStaleExtractionCaches() async {
+  Future<void> _cleanupIfDue() async {
     final root = await _archiveRootDirectory();
+    final last = _lastSweep;
+    final now = DateTime.now();
+    if (last != null &&
+        last.root == root.path &&
+        now.difference(last.time).inHours < 24) {
+      return;
+    }
+    _lastSweep = (root: root.path, time: now);
+    try {
+      await _cleanup(root);
+    } on FileSystemException {
+      // An unavailable or concurrently cleared cache must not block reading.
+      _lastSweep = null;
+    }
+  }
+
+  Future<void> cleanupStaleExtractionCaches() async =>
+      _cleanup(await _archiveRootDirectory());
+
+  Future<void> _cleanup(Directory root) async {
     if (!await root.exists()) {
       return;
     }
 
     final now = DateTime.now();
-    await for (final courseDir in root.list()) {
+    await for (final courseDir in root.list(followLinks: false)) {
       if (courseDir is! Directory) {
         continue;
       }
       if (_courseClears.containsKey(courseDir.path)) continue;
-      await for (final cacheDir in courseDir.list()) {
+      await for (final cacheDir in courseDir.list(followLinks: false)) {
         if (cacheDir is! Directory) {
           continue;
         }
@@ -365,143 +407,6 @@ class ArchivePreviewService {
     }
   }
 
-  static Future<_ArchiveDecodeContext> _decodeArchiveContext(
-    String localPath, {
-    required ArchiveNameDecodingMode mode,
-    required ArchiveEntryNameDecoder nameDecoder,
-    required int maxEntries,
-  }) async {
-    final input = InputFileStream(localPath);
-    try {
-      final decoder = ZipDecoder();
-      final archive = decoder.decodeStream(input);
-      if (archive.files.length > maxEntries) {
-        throw const FormatException('压缩包条目过多，暂不支持内置浏览');
-      }
-      final directory = decoder.directory;
-      final bytes = input
-          .subset(
-            position: directory.centralDirectoryOffset,
-            length: directory.centralDirectorySize,
-          )
-          .toUint8List();
-      final fileEntries = archive.files
-          .where((candidate) => candidate.isFile)
-          .toList(growable: false);
-      final standardPlan = nameDecoder.decode(
-        bytes: bytes,
-        decoder: decoder,
-        mode: ArchiveNameDecodingMode.standard,
-        bytesOffset: directory.centralDirectoryOffset,
-      );
-      final compatibilityPlan = nameDecoder.decode(
-        bytes: bytes,
-        decoder: decoder,
-        mode: ArchiveNameDecodingMode.compatibility,
-        bytesOffset: directory.centralDirectoryOffset,
-      );
-
-      final selectedPlan = mode == ArchiveNameDecodingMode.compatibility
-          ? compatibilityPlan
-          : standardPlan;
-      final decodedFiles = _resolveDecodedFiles(fileEntries, selectedPlan);
-
-      return _ArchiveDecodeContext(
-        input: input,
-        decodedFiles: decodedFiles,
-        canCompatibilityOpen: _plansDiffer(standardPlan, compatibilityPlan),
-      );
-    } catch (_) {
-      await input.close();
-      rethrow;
-    }
-  }
-
-  static List<_DecodedArchiveFile> _resolveDecodedFiles(
-    List<ArchiveFile> fileEntries,
-    ArchiveNameDecodingPlan plan,
-  ) {
-    if (plan.entries.length != fileEntries.length) {
-      return _fallbackDecodedFiles(fileEntries);
-    }
-
-    final usedPaths = <String>{};
-    final decodedFiles = <_DecodedArchiveFile>[];
-
-    for (final decodedEntry in plan.entries) {
-      if (decodedEntry.fileIndex < 0 ||
-          decodedEntry.fileIndex >= fileEntries.length) {
-        return _fallbackDecodedFiles(fileEntries);
-      }
-      final archiveFile = fileEntries[decodedEntry.fileIndex];
-      var normalizedPath = _normalizeArchivePath(decodedEntry.decodedPath);
-      if (normalizedPath.isEmpty) {
-        normalizedPath = _fallbackDecodedPath(
-          archiveFile.name,
-          fileIndex: decodedEntry.fileIndex,
-        );
-      }
-      final uniquePath = _ensureUniqueArchivePath(normalizedPath, usedPaths);
-      usedPaths.add(uniquePath);
-      decodedFiles.add(
-        _DecodedArchiveFile(
-          fileIndex: decodedEntry.fileIndex,
-          decodedPath: uniquePath,
-          archiveFile: archiveFile,
-        ),
-      );
-    }
-
-    return decodedFiles;
-  }
-
-  static List<_DecodedArchiveFile> _fallbackDecodedFiles(
-    List<ArchiveFile> fileEntries,
-  ) {
-    final usedPaths = <String>{};
-    final decodedFiles = <_DecodedArchiveFile>[];
-    for (var index = 0; index < fileEntries.length; index += 1) {
-      final archiveFile = fileEntries[index];
-      final fallbackPath = _ensureUniqueArchivePath(
-        _fallbackDecodedPath(archiveFile.name, fileIndex: index),
-        usedPaths,
-      );
-      usedPaths.add(fallbackPath);
-      decodedFiles.add(
-        _DecodedArchiveFile(
-          fileIndex: index,
-          decodedPath: fallbackPath,
-          archiveFile: archiveFile,
-        ),
-      );
-    }
-    return decodedFiles;
-  }
-
-  static String _fallbackDecodedPath(String rawPath, {required int fileIndex}) {
-    final normalized = _normalizeArchivePath(rawPath);
-    if (normalized.isNotEmpty) {
-      return normalized;
-    }
-    return 'entry_$fileIndex';
-  }
-
-  static bool _plansDiffer(
-    ArchiveNameDecodingPlan standardPlan,
-    ArchiveNameDecodingPlan compatibilityPlan,
-  ) {
-    if (standardPlan.entries.length != compatibilityPlan.entries.length) {
-      return false;
-    }
-    for (var index = 0; index < standardPlan.entries.length; index += 1) {
-      if (_normalizeArchivePath(standardPlan.entries[index].decodedPath) !=
-          _normalizeArchivePath(compatibilityPlan.entries[index].decodedPath)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   Future<Directory> _archiveRootDirectory() async {
     return _resolveArchiveRootDirectory();
   }
@@ -522,9 +427,6 @@ class ArchivePreviewService {
 
   static String _normalizeArchivePath(String rawPath) {
     var normalized = rawPath.replaceAll('\\', '/').trim();
-    while (normalized.startsWith('/')) {
-      normalized = normalized.substring(1);
-    }
     normalized = p.posix.normalize(normalized);
     if (normalized == '.' || normalized.isEmpty) {
       return '';
@@ -539,7 +441,7 @@ class ArchivePreviewService {
   }
 
   static String _ensureUniqueArchivePath(String path, Set<String> usedPaths) {
-    if (!usedPaths.contains(path)) {
+    if (!usedPaths.contains(path.toLowerCase())) {
       return path;
     }
 
@@ -553,7 +455,7 @@ class ArchivePreviewService {
       final candidate = directory.isEmpty
           ? candidateName
           : '$directory/$candidateName';
-      if (!usedPaths.contains(candidate)) {
+      if (!usedPaths.contains(candidate.toLowerCase())) {
         return candidate;
       }
       suffix += 1;
@@ -561,11 +463,7 @@ class ArchivePreviewService {
   }
 
   static String _sanitizePathSegment(String value) {
-    final sanitized = value
-        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
-        .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
-        .trim();
-    return sanitized.isEmpty ? '_' : sanitized;
+    return FileAccessResolver.sanitizeFileName(value);
   }
 
   static String _parentArchivePath(String path) {
@@ -593,31 +491,6 @@ class ArchivePreviewService {
     }
     return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
   }
-}
-
-class _ArchiveDecodeContext {
-  const _ArchiveDecodeContext({
-    required this.input,
-    required this.decodedFiles,
-    required this.canCompatibilityOpen,
-  });
-
-  final InputFileStream input;
-
-  final List<_DecodedArchiveFile> decodedFiles;
-  final bool canCompatibilityOpen;
-}
-
-class _DecodedArchiveFile {
-  const _DecodedArchiveFile({
-    required this.fileIndex,
-    required this.decodedPath,
-    required this.archiveFile,
-  });
-
-  final int fileIndex;
-  final String decodedPath;
-  final ArchiveFile archiveFile;
 }
 
 final archivePreviewServiceProvider = Provider<ArchivePreviewService>((ref) {

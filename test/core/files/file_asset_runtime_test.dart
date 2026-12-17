@@ -163,8 +163,8 @@ void main() {
           localVersionTime: '2026-03-20 12:00:00',
         );
         final moved = stale.copyWith(
-        localFilePath: const Value('/moved/new.pdf'),
-        localVersionTime: Value(stale.uploadTime),
+          localFilePath: const Value('/moved/new.pdf'),
+          localVersionTime: Value(stale.uploadTime),
         );
         final tracked = {
           'file-1': FileDownloadState(
@@ -255,10 +255,21 @@ void main() {
       );
     });
 
+    test('previews RAR from both the title and the school type field', () {
+      expect(
+        registry.describe(fileName: '课件.RAR').capability,
+        FilePreviewCapability.archive,
+      );
+      expect(
+        registry.describe(fileName: '课件', fileType: 'rar').canInlinePreview,
+        isTrue,
+      );
+    });
+
     test('falls back to no preview for unsupported formats', () {
       final descriptor = registry.describe(
-        fileName: 'legacy.rar',
-        fileType: 'rar',
+        fileName: 'legacy.7z',
+        fileType: '7z',
       );
 
       expect(descriptor.capability, FilePreviewCapability.none);

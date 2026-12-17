@@ -31,6 +31,7 @@ import '../database/database.dart';
 import '../files/cached_asset_repository.dart';
 import '../files/file_access_resolver.dart';
 import '../files/file_models.dart';
+import '../files/file_preview_registry.dart';
 import '../files/preview/archive_preview_service.dart';
 import '../files/file_repository.dart';
 import '../providers/providers.dart';
@@ -405,7 +406,10 @@ class FileDownloadNotifier
               fileName:
                   '${p.basenameWithoutExtension(filePath)}.legacy$extension',
             );
-            if (resolvedFileAccess.extension == 'zip') {
+            final preview = _ref
+                .read(filePreviewRegistryProvider)
+                .describe(fileName: resolvedFileAccess.storedFileName);
+            if (preview.capability == FilePreviewCapability.archive) {
               await _ref
                   .read(archivePreviewServiceProvider)
                   .clearExtractedContent(

@@ -277,6 +277,36 @@ void main() {
       },
     );
 
+    test(
+      'paths that collide on Windows retain distinct entries and contents',
+      () async {
+        final zipPath = await _writeArchive(
+          Archive()
+            ..add(ArchiveFile.string('docs/a:b.txt', 'one'))
+            ..add(ArchiveFile.string('docs/A?B.txt', 'two'))
+            ..add(ArchiveFile.string('docs/CON.txt', 'three')),
+          suffix: '.zip',
+        );
+        final view = await service.inspect(
+          descriptor: registry.describe(fileName: 'bundle.zip'),
+          localPath: zipPath,
+        );
+        final contents = <String>{};
+        for (final entry in view.document.entries.where(
+          (entry) => entry.isFile,
+        )) {
+          final path = await service.materializeEntry(
+            courseId: 'course-1',
+            containerAssetKey: 'zip',
+            containerLocalPath: zipPath,
+            entry: entry,
+          );
+          contents.add(await File(path).readAsString());
+        }
+        expect(contents, {'one', 'two', 'three'});
+      },
+    );
+
     test('corrupt output is discarded and extraction can retry', () async {
       final name = Uint8List.fromList('notes.txt'.codeUnits);
       final zipPath = await _writeStoredZip(

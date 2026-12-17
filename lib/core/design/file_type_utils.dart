@@ -14,7 +14,11 @@ import 'package:flutter/material.dart';
 abstract final class FileTypeUtils {
   /// Extract file extension from title or explicit fileType field.
   static String extractExt(String title, String fileType) {
-    if (fileType.isNotEmpty) return fileType.toLowerCase();
+    final normalized = fileType.trim();
+    if (normalized.isNotEmpty && normalized != '.') {
+      return (normalized.startsWith('.') ? normalized.substring(1) : normalized)
+          .toLowerCase();
+    }
     final dot = title.lastIndexOf('.');
     if (dot != -1 && dot < title.length - 1) {
       return title.substring(dot + 1).toLowerCase();

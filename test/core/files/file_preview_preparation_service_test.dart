@@ -19,6 +19,28 @@ void main() {
       archiveService: archiveService,
     );
 
+    test(
+      'limits text reads without splitting a supplementary character',
+      () async {
+        final root = await Directory.systemTemp.createTemp('learny-text-');
+        addTearDown(() => root.delete(recursive: true));
+        final text = File('${root.path}/资料.txt');
+        await text.writeAsString('讲义📘${'a' * 200000}');
+        // An invalid byte far outside the preview must not fail the read.
+        await text.writeAsBytes([0xff], mode: FileMode.append);
+        final limited = FilePreviewPreparationService(
+          registry: registry,
+          archiveService: archiveService,
+          maxTextCharacters: 3,
+        );
+        final result =
+            await limited.prepare(item: _item('资料.txt'), localPath: text.path)
+                as TextPreparedFilePreview;
+        expect(result.isTruncated, isTrue);
+        expect(result.content, startsWith('讲义\n'));
+      },
+    );
+
     for (final (extension, capability) in const [
       ('doc', FilePreviewCapability.document),
       ('docx', FilePreviewCapability.document),

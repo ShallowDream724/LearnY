@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../file_models.dart';
 import '../file_preview_registry.dart';
 import 'archive_preview_service.dart';
+import 'archive_source.dart';
 import 'file_preview_models.dart';
 
 class FilePreviewPreparationService {
@@ -68,6 +70,11 @@ class FilePreviewPreparationService {
             message: '当前文件暂不支持内置预览。',
           );
       }
+    } on ArchivePreviewException catch (error) {
+      return UnsupportedPreparedFilePreview(
+        descriptor: descriptor,
+        message: error.message,
+      );
     } catch (_) {
       return UnsupportedPreparedFilePreview(
         descriptor: descriptor,
@@ -80,16 +87,31 @@ class FilePreviewPreparationService {
     required FilePreviewDescriptor descriptor,
     required String localPath,
   }) async {
-    final file = File(localPath);
-    final content = await file.readAsString();
-    final isTruncated = content.length > maxTextCharacters;
-    final visibleContent = isTruncated
-        ? '${content.substring(0, maxTextCharacters)}\n\n... (文件过大，仅显示前100KB)'
-        : content;
+    // Text entries can be as large as the entire archive. Cancel the read as
+    // soon as the preview is full, including for extracted files.
+    final buffer = StringBuffer();
+    var isTruncated = false;
+    await for (final chunk in File(
+      localPath,
+    ).openRead().transform(utf8.decoder)) {
+      var remaining = maxTextCharacters - buffer.length;
+      if (chunk.length <= remaining) {
+        buffer.write(chunk);
+        continue;
+      }
+      if (remaining > 0 &&
+          (chunk.codeUnitAt(remaining - 1) & 0xfc00) == 0xd800) {
+        remaining--;
+      }
+      buffer.write(chunk.substring(0, remaining));
+      buffer.write('\n\n…（仅显示部分内容）');
+      isTruncated = true;
+      break;
+    }
 
     return TextPreparedFilePreview(
       descriptor: descriptor,
-      content: visibleContent,
+      content: buffer.toString(),
       isTruncated: isTruncated,
     );
   }

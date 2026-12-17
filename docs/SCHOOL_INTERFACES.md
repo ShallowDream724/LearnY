@@ -68,7 +68,7 @@ Learn 恢复先尝试身份 Cookie，再使用用户保存的凭据；恢复后�
 
 Learn 会在 HTTP 200 下返回“登录超时”或带 401/403 的错误面板。API、HTML 图片和文件下载共用 `session_page_detection.dart`，按页面结构识别。普通 HTML 附件、课程正文里的“统一身份认证”文字或 `location.href` 不触发密码恢复。
 
-CSRF 只添加到精确的 Learn HTTPS 主机；每次重试从客户端重新取 token。当前实测课程下载在未显式附 CSRF 时也成功，不能声称该参数始终必需。实测一个 `application/msword` 响应实际有 ZIP 文件头，另一个 PDF 有 `%PDF` 文件头；MIME 不足以单独确定文件类型。预览继续使用本地 pdfrx/ZIP 引擎，学校 `beforePlay` URL 保留为模型兼容信息，不承担主预览。
+CSRF 只添加到精确的 Learn HTTPS 主机，每次重试从客户端重新取 token。当前实测课程下载在未显式附 CSRF 时也成功，不能声称该参数始终必需。实测一个 `application/msword` 响应实际有 ZIP 文件头，另一个 PDF 有 `%PDF` 文件头，MIME 不足以单独确定文件类型。PDF、ZIP 和 RAR 由[本地预览服务](FILE_STORAGE.md)处理，学校 `beforePlay` URL 保留为模型兼容信息。
 
 文件发布和预览生命周期见 [FILE_STORAGE.md](FILE_STORAGE.md)。正文图片仅抽样寻找，当前非空样本没有可探测图片；图片过期恢复以脱敏页面结构回归验证，未宣称完成真机端到端测试。
 

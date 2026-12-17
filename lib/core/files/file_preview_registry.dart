@@ -90,6 +90,7 @@ class FilePreviewRegistry {
       case 'ppt':
         return FilePreviewCapability.presentation;
       case 'zip':
+      case 'rar':
         return FilePreviewCapability.archive;
       default:
         return FilePreviewCapability.none;
