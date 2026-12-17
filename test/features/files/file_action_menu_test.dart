@@ -31,20 +31,10 @@ void main() {
     await tester.longPress(find.byType(FileCard));
     await tester.pumpAndSettle();
 
-    final shareItem = tester.widget<PopupMenuItem>(
-      find.ancestor(
-        of: find.text('下载完成后可分享'),
-        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
-      ),
-    );
-    final openItem = tester.widget<PopupMenuItem>(
-      find.ancestor(
-        of: find.text('下载完成后可打开'),
-        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
-      ),
-    );
-    expect(shareItem.enabled, isFalse);
-    expect(openItem.enabled, isFalse);
+    final shareItem = find.widgetWithText(TextButton, '下载完成后可分享');
+    final openItem = find.widgetWithText(TextButton, '下载完成后可打开');
+    expect(tester.widget<TextButton>(shareItem).onPressed, isNull);
+    expect(tester.widget<TextButton>(openItem).onPressed, isNull);
     expect(find.text('收藏'), findsOneWidget);
     expect(find.text('标为已读'), findsOneWidget);
   });

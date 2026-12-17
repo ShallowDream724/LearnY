@@ -142,7 +142,7 @@ class _AnimatedDataListState<T> extends State<AnimatedDataList<T>> {
     return SizeTransition(
       key: entry.key,
       sizeFactor: curvedAnimation,
-      axisAlignment: -1,
+      alignment: Alignment.topCenter,
       child: FadeTransition(
         opacity: curvedAnimation,
         child: IgnorePointer(ignoring: removing, child: child),

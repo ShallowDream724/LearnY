@@ -12,6 +12,7 @@ import '../../core/design/app_surfaces.dart';
 import '../../core/design/app_materials.dart';
 import '../../core/design/colors.dart';
 import '../../core/design/file_type_utils.dart';
+import '../../core/design/study_menu_anchor.dart';
 import '../../core/files/file_asset_actions.dart';
 import '../../core/files/file_asset_runtime.dart';
 import '../../core/files/file_models.dart';
@@ -219,31 +220,36 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
     final isReady = fs.isDownloaded;
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final showingInfo = _showInfo || !_canPreview(file);
-    final menuItems = <PopupMenuEntry<_FileAction>>[
+    final menuItems = <StudyMenuItem<_FileAction>>[
       if (!fs.hasUpdate && !fs.isDownloading)
-        const PopupMenuItem<_FileAction>(
+        const StudyMenuItem(
           value: _FileAction.redownload,
-          child: Text('重新下载'),
+          label: '重新下载',
+          icon: Icons.download_rounded,
         ),
       if (isReady && !wide && !showingInfo) ...[
-        const PopupMenuItem<_FileAction>(
+        const StudyMenuItem(
           value: _FileAction.share,
-          child: Text('分享'),
+          label: '分享',
+          icon: Icons.ios_share_rounded,
         ),
-        const PopupMenuItem<_FileAction>(
+        const StudyMenuItem(
           value: _FileAction.openExternal,
-          child: Text('外部打开'),
+          label: '外部打开',
+          icon: Icons.open_in_new_rounded,
         ),
       ],
       if (isReady && !wide && supportsRevealInFileManager)
-        const PopupMenuItem<_FileAction>(
+        const StudyMenuItem(
           value: _FileAction.openContainingFolder,
-          child: Text('在文件夹中打开'),
+          label: '在文件夹中打开',
+          icon: Icons.folder_open_rounded,
         ),
       if (!wide && _canPreview(file) && isReady)
-        PopupMenuItem<_FileAction>(
+        StudyMenuItem(
           value: _FileAction.toggleInfo,
-          child: Text(_showInfo ? '返回预览' : '查看信息'),
+          label: _showInfo ? '返回预览' : '查看信息',
+          icon: _showInfo ? Icons.preview_outlined : Icons.info_outline_rounded,
         ),
     ];
     return [
@@ -298,9 +304,9 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
             : () => _changeFavorite(file, isFavorite),
       ),
       if (menuItems.isNotEmpty)
-        PopupMenuButton<_FileAction>(
+        StudyMenuButton<_FileAction>(
           tooltip: '更多文件操作',
-          icon: const Icon(Icons.more_horiz_rounded, size: 22),
+          items: menuItems,
           onSelected: (action) async {
             switch (action) {
               case _FileAction.redownload:
@@ -324,7 +330,6 @@ class _FileDetailScreenState extends ConsumerState<FileDetailScreen> {
                 break;
             }
           },
-          itemBuilder: (_) => menuItems,
         ),
     ];
   }

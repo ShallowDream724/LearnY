@@ -32,11 +32,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(OutlinedButton));
       await tester.pump();
-      expect(find.byType(MenuItemButton), findsNWidgets(3));
+      expect(find.text('DOCX'), findsOneWidget);
       await tester.binding.handlePopRoute();
-      await tester
-          .pump(); // No page reverse-transition wait to remove the overlay.
-      expect(find.byType(MenuItemButton), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('DOCX'), findsNothing);
       expect(find.text('未读文件'), findsOneWidget);
       expect(selected, isNull);
       await tester.binding.handlePopRoute();
@@ -62,16 +61,16 @@ void main() {
       ),
     );
     await tester.tap(find.byType(OutlinedButton));
-    await tester.pump();
-    await tester.tap(find.text('PDF (2)'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PDF'));
+    await tester.pumpAndSettle();
     expect(selected, 'pdf');
-    expect(find.byType(MenuItemButton), findsNothing);
+    expect(find.text('PDF'), findsNothing);
     await tester.tap(find.byType(OutlinedButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(find.byType(MenuItemButton), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('PDF'), findsNothing);
     expect(selected, 'pdf');
   });
 }

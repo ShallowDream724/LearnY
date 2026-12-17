@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/design/app_theme_colors.dart';
 import '../../core/design/app_surfaces.dart';
+import '../../core/design/study_menu_anchor.dart';
 import '../../core/design/typography.dart';
 import '../../core/router/router.dart';
 import '../search/widgets/search_result_sections.dart';
@@ -158,18 +159,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         title: const Text('搜索'),
         actions: [
           if (groups.isNotEmpty)
-            PopupMenuButton<String>(
+            StudyMenuButton<String?>(
               tooltip: '筛选结果分组',
               icon: Icon(Icons.list_alt_rounded, color: c.subtitle, size: 20),
-              onSelected: (id) => _selectGroup(id == 'all' ? null : id),
-              itemBuilder: (context) => [
-                const PopupMenuItem(value: 'all', child: Text('全部结果')),
+              onSelected: _selectGroup,
+              items: [
+                StudyMenuItem(
+                  value: null,
+                  label: '全部结果',
+                  checked: selectedGroups.isEmpty,
+                  count: searchState.results.length,
+                ),
                 for (final group in groups)
-                  PopupMenuItem(
+                  StudyMenuItem(
                     value: group.section.id,
-                    child: Text(
-                      '${group.section.title} (${group.results.length})',
-                    ),
+                    label: group.section.title,
+                    count: group.results.length,
+                    checked: group.section.id == _selectedGroupId,
                   ),
               ],
             ),

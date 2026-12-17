@@ -7,6 +7,7 @@ import 'app_theme_colors.dart';
 import 'app_toast.dart';
 import 'responsive.dart';
 import 'read_action_feedback.dart';
+import 'study_menu_anchor.dart';
 
 /// Gesture, pointer, and keyboard paths share one operation. Data owns removal.
 class SwipeToRead extends StatefulWidget {
@@ -43,41 +44,17 @@ class _SwipeToReadState extends State<SwipeToRead> {
     if (_busy || _menuOpen) return;
     _menuOpen = true;
     try {
-      final overlay =
-          Overlay.of(context, rootOverlay: true).context.findRenderObject()!
-              as RenderBox;
-      final point = overlay.globalToLocal(anchor);
-      final selected = await showMenu<bool>(
+      final selected = await showStudyMenu<bool>(
         context: context,
-        useRootNavigator: true,
-        position: RelativeRect.fromRect(
-          point & const Size(1, 1),
-          Offset.zero & overlay.size,
-        ),
+        anchor: anchor & Size.zero,
+        title: widget.readMenuTitle,
         items: [
-          PopupMenuItem<bool>(
-            enabled: false,
-            child: Text(
-              widget.readMenuTitle!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem<bool>(
+          StudyMenuItem(
             value: true,
-            child: Row(
-              children: [
-                Icon(
-                  widget.isRead
-                      ? Icons.mark_email_unread_outlined
-                      : Icons.mark_email_read_outlined,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Text(widget.isRead ? '标为未读' : '标为已读'),
-              ],
-            ),
+            label: widget.isRead ? '标为未读' : '标为已读',
+            icon: widget.isRead
+                ? Icons.mark_email_unread_outlined
+                : Icons.mark_email_read_outlined,
           ),
         ],
       );

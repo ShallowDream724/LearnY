@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/design/app_surfaces.dart';
+import '../../core/design/study_menu_anchor.dart';
 import '../../core/design/study_sliver_app_bar.dart';
 import '../../core/design/study_reading_ink.dart';
 import '../../core/design/app_materials.dart';
@@ -414,17 +415,16 @@ class _AssignmentFilters extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              PopupMenuButton<HomeworkFilter>(
+              StudyMenuButton<HomeworkFilter>(
                 tooltip: '筛选作业',
-                useRootNavigator: true,
-                initialValue: current,
                 onSelected: onChanged,
-                itemBuilder: (_) => [
+                items: [
                   for (final value in HomeworkFilter.values)
-                    CheckedPopupMenuItem(
+                    StudyMenuItem(
                       value: value,
                       checked: current == value,
-                      child: Text('${_filterLabel(value)}  ${counts[value]}'),
+                      label: _filterLabel(value),
+                      count: counts[value],
                     ),
                 ],
                 child: Padding(

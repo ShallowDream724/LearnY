@@ -163,7 +163,7 @@ void main() {
     await tester.longPress(find.text('Read document'));
     await tester.pumpAndSettle();
     expect(calls, 0);
-    await tester.tap(find.widgetWithText(PopupMenuItem<bool>, '标为未读'));
+    await tester.tap(find.text('标为未读'));
     await tester.pumpAndSettle();
     expect(calls, 1);
   });

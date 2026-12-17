@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-import 'responsive.dart';
+import 'app_theme_colors.dart';
+import 'study_panel.dart';
+import 'typography.dart';
 
 abstract final class AppActionSheet {
   static Future<bool?> show(
@@ -12,9 +14,10 @@ abstract final class AppActionSheet {
     FontWeight confirmWeight = FontWeight.w600,
     String cancelLabel = '取消',
   }) {
-    Widget confirm(BuildContext routeContext) => TextButton(
-      style: TextButton.styleFrom(
-        foregroundColor: confirmColor,
+    Widget confirm(BuildContext routeContext) => FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: confirmColor,
+        minimumSize: const Size(86, 44),
         textStyle: TextStyle(fontWeight: confirmWeight),
       ),
       onPressed: () => Navigator.pop(routeContext, true),
@@ -24,42 +27,40 @@ abstract final class AppActionSheet {
       onPressed: () => Navigator.pop(routeContext, false),
       child: Text(cancelLabel),
     );
-    if (usesDesktopControls(context) || shouldShowRail(context)) {
-      return showDialog<bool>(
-        context: context,
-        builder: (routeContext) => AlertDialog(
-          scrollable: true,
-          title: Text(title),
-          content: subtitle == null ? null : Text(subtitle),
-          actions: [cancel(routeContext), confirm(routeContext)],
-        ),
-      );
-    }
-    return showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (routeContext) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleLarge),
-              if (subtitle != null) ...[
-                const SizedBox(height: 8),
-                Text(subtitle),
-              ],
-              const SizedBox(height: 16),
-              OverflowBar(
-                alignment: MainAxisAlignment.end,
-                children: [cancel(routeContext), confirm(routeContext)],
+    return showStudyPanel<bool>(
+      context,
+      maxWidth: 420,
+      builder: (routeContext) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 20, 18, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: AppTypography.headlineSmall.copyWith(
+                  color: routeContext.colors.text,
+                ),
+              ),
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                style: AppTypography.bodyMedium.copyWith(
+                  color: routeContext.colors.subtitle,
+                ),
               ),
             ],
-          ),
+            const SizedBox(height: 16),
+            OverflowBar(
+              spacing: 8,
+              alignment: MainAxisAlignment.end,
+              children: [cancel(routeContext), confirm(routeContext)],
+            ),
+          ],
         ),
       ),
     );

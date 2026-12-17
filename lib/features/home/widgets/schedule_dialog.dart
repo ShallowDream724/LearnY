@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/design/app_theme_colors.dart';
+import '../../../core/design/study_menu_anchor.dart';
 import '../../../core/schedule/schedule_models.dart';
 import '../../../core/schedule/schedule_projection.dart';
 import '../../../core/semester/academic_calendar.dart';
@@ -296,20 +297,16 @@ class _ScheduleDialogState extends ConsumerState<ScheduleDialog> {
                               )
                             : const Icon(Icons.refresh, size: 20),
                       ),
-                      PopupMenuButton<String>(
+                      StudyMenuButton<bool>(
                         tooltip: '课表显示选项',
-                        onSelected: (value) {
-                          if (value == 'weekends') {
-                            setState(
-                              () => _alwaysShowWeekends = !_alwaysShowWeekends,
-                            );
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          CheckedPopupMenuItem(
-                            value: 'weekends',
+                        onSelected: (showWeekends) =>
+                            setState(() => _alwaysShowWeekends = showWeekends),
+                        items: [
+                          StudyMenuItem(
+                            value: !_alwaysShowWeekends,
                             checked: _alwaysShowWeekends,
-                            child: const Text('始终显示周末'),
+                            label: '始终显示周末',
+                            icon: Icons.date_range_outlined,
                           ),
                         ],
                         icon: const Icon(Icons.more_horiz, size: 20),

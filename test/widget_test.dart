@@ -163,12 +163,10 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, Routes.assignments);
     expect(pager.page, closeTo(page, .001));
     // Menus reveal their selected item; that must not move the main pager.
-    await Scrollable.ensureVisible(
-      tester.element(find.byType(CheckedPopupMenuItem<HomeworkFilter>).last),
-    );
+    await Scrollable.ensureVisible(tester.element(find.text('无需提交')));
     await tester.pumpAndSettle();
     expect(pager.page, closeTo(page, .001));
-    await tester.tap(find.byType(CheckedPopupMenuItem<HomeworkFilter>).at(3));
+    await tester.tap(find.text('已批改'));
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, Routes.assignments);
     expect(find.text('没有符合条件的作业'), findsOneWidget);

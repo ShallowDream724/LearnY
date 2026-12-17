@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/design/app_theme_colors.dart';
 import '../../core/design/app_surfaces.dart';
+import '../../core/design/study_menu_anchor.dart';
 import '../../core/design/typography.dart';
 import '../../core/router/router.dart';
 import '../search/providers/search_models.dart';
@@ -98,52 +99,6 @@ class _CourseSearchScreenState extends ConsumerState<CourseSearchScreen> {
     }
   }
 
-  Future<void> _openSectionMenu(List<SearchResultGroup> groups) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) {
-        final c = context.colors;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '跳转到结果分组',
-                  style: AppTypography.titleMedium.copyWith(color: c.text),
-                ),
-                const SizedBox(height: 12),
-                for (final group in groups)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      group.section.icon,
-                      size: 18,
-                      color: group.section.accentColor,
-                    ),
-                    title: Text(group.section.title),
-                    trailing: Text(
-                      '${group.results.length}',
-                      style: AppTypography.labelMedium.copyWith(
-                        color: c.tertiary,
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(_jumpToSection(group.section.id, groups));
-                    },
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> _jumpToSection(
     String sectionId,
     List<SearchResultGroup> groups,
@@ -232,10 +187,20 @@ class _CourseSearchScreenState extends ConsumerState<CourseSearchScreen> {
         ),
         actions: [
           if (groups.isNotEmpty)
-            IconButton(
+            StudyMenuButton<String>(
               tooltip: '结果分组',
               icon: Icon(Icons.list_alt_rounded, color: c.subtitle, size: 20),
-              onPressed: () => _openSectionMenu(groups),
+              items: [
+                for (final group in groups)
+                  StudyMenuItem(
+                    value: group.section.id,
+                    label: group.section.title,
+                    icon: group.section.icon,
+                    iconColor: group.section.accentColor,
+                    count: group.results.length,
+                  ),
+              ],
+              onSelected: (id) => _jumpToSection(id, groups),
             ),
           if (_controller.text.isNotEmpty)
             IconButton(

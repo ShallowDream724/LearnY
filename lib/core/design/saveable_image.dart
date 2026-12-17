@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 
 import 'app_toast.dart';
+import 'study_menu_anchor.dart';
 
 /// Shared touch action for inline images, full-screen images and attachments.
 class SaveableImage extends StatefulWidget {
@@ -19,21 +20,19 @@ class _SaveableImageState extends State<SaveableImage> {
   bool _showingActions = false;
   bool _saving = false;
 
-  Future<void> _showActions() async {
+  Future<void> _showActions([Offset? position]) async {
     if (_showingActions || _saving) return;
     _showingActions = true;
-    final save = await showModalBottomSheet<bool>(
+    final save = await showStudyMenu<bool>(
       context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ListTile(
-          leading: const Icon(Icons.save_alt_rounded),
-          title: const Text('保存到相册'),
-          onTap: () => Navigator.of(context).pop(true),
+      anchor: position == null ? null : position & Size.zero,
+      items: const [
+        StudyMenuItem(
+          value: true,
+          icon: Icons.save_alt_rounded,
+          label: '保存到相册',
         ),
-      ),
+      ],
     );
     _showingActions = false;
     if (save != true || !mounted) return;
@@ -67,7 +66,7 @@ class _SaveableImageState extends State<SaveableImage> {
       onLongPress: _showActions,
       hint: '长按保存到相册',
       child: GestureDetector(
-        onLongPress: _showActions,
+        onLongPressStart: (details) => _showActions(details.globalPosition),
         child: Stack(
           alignment: Alignment.center,
           children: [

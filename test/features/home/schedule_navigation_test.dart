@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -291,13 +291,17 @@ void main() {
     await tester.pumpAndSettle();
     expectWeekendColumns(false);
 
-    final option = find.byType(CheckedPopupMenuItem<String>);
+    final option = find.text('始终显示周末');
     Future<void> toggleWeekendOption({required bool checked}) async {
       await tester.tap(find.byTooltip('课表显示选项'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<CheckedPopupMenuItem<String>>(option).checked,
-        checked,
+        tester
+            .getSemantics(option)
+            .getSemanticsData()
+            .flagsCollection
+            .isSelected,
+        checked ? Tristate.isTrue : Tristate.isFalse,
       );
       await tester.tap(option);
       await tester.pumpAndSettle();

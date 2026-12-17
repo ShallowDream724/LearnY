@@ -10,6 +10,7 @@ import '../../../core/design/app_toast.dart';
 import '../../../core/design/app_theme_colors.dart';
 import '../../../core/design/file_type_utils.dart';
 import '../../../core/design/saveable_image.dart';
+import '../../../core/design/study_menu_anchor.dart';
 import '../../../core/files/image_gallery_service.dart';
 import '../../../core/files/file_access_resolver.dart';
 import '../../../core/files/file_models.dart';
@@ -108,6 +109,8 @@ class _FilePreviewViewState extends ConsumerState<FilePreviewView> {
   }
 }
 
+enum _EntryAction { preview, openExternal, share }
+
 class _ArchivePreview extends ConsumerStatefulWidget {
   const _ArchivePreview({
     required this.containerItem,
@@ -166,6 +169,9 @@ class _ArchivePreviewState extends ConsumerState<_ArchivePreview> {
     final c = context.colors;
     final visibleEntries = _visibleEntries();
     final breadcrumbs = _breadcrumbs();
+    final useCompatibilityMode =
+        _activePreview.document.nameDecodingMode ==
+        ArchiveNameDecodingMode.standard;
 
     return Column(
       children: [
@@ -267,50 +273,20 @@ class _ArchivePreviewState extends ConsumerState<_ArchivePreview> {
                   ),
                   if (_activePreview.document.canCompatibilityOpen) ...[
                     const SizedBox(width: 8),
-                    PopupMenuButton<_ArchiveOpenModeAction>(
+                    StudyMenuButton<ArchiveNameDecodingMode>(
                       tooltip: '压缩包兼容选项',
-                      onSelected: (action) {
-                        switch (action) {
-                          case _ArchiveOpenModeAction.openCompatibility:
-                            unawaited(
-                              _switchDecodingMode(
-                                ArchiveNameDecodingMode.compatibility,
-                              ),
-                            );
-                            break;
-                          case _ArchiveOpenModeAction.openStandard:
-                            unawaited(
-                              _switchDecodingMode(
-                                ArchiveNameDecodingMode.standard,
-                              ),
-                            );
-                            break;
-                        }
-                      },
-                      itemBuilder: (context) {
-                        return [
-                          if (_activePreview.document.nameDecodingMode ==
-                              ArchiveNameDecodingMode.standard)
-                            PopupMenuItem<_ArchiveOpenModeAction>(
-                              value: _ArchiveOpenModeAction.openCompatibility,
-                              child: Text(
-                                _archiveOpenModeLabel(
-                                  _ArchiveOpenModeAction.openCompatibility,
-                                ),
-                              ),
-                            ),
-                          if (_activePreview.document.nameDecodingMode ==
-                              ArchiveNameDecodingMode.compatibility)
-                            PopupMenuItem<_ArchiveOpenModeAction>(
-                              value: _ArchiveOpenModeAction.openStandard,
-                              child: Text(
-                                _archiveOpenModeLabel(
-                                  _ArchiveOpenModeAction.openStandard,
-                                ),
-                              ),
-                            ),
-                        ];
-                      },
+                      onSelected: (mode) => unawaited(_switchDecodingMode(mode)),
+                      items: [
+                        StudyMenuItem(
+                          value: useCompatibilityMode
+                              ? ArchiveNameDecodingMode.compatibility
+                              : ArchiveNameDecodingMode.standard,
+                          label: useCompatibilityMode
+                              ? '按兼容编码读取文件名'
+                              : '按标准编码读取文件名',
+                          icon: Icons.translate_rounded,
+                        ),
+                      ],
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -395,7 +371,7 @@ class _ArchivePreviewState extends ConsumerState<_ArchivePreview> {
                       onTap: () => _handleEntryTap(entry),
                       onMore: entry.isDirectory
                           ? null
-                          : () => _showEntryActions(entry),
+                          : (anchor) => _showEntryActions(entry, anchor),
                     );
                   },
                   separatorBuilder: (context, index) =>
@@ -585,67 +561,40 @@ class _ArchivePreviewState extends ConsumerState<_ArchivePreview> {
     }
   }
 
-  Future<void> _showEntryActions(ArchivePreviewEntry entry) async {
-    await showModalBottomSheet<void>(
+  Future<void> _showEntryActions(ArchivePreviewEntry entry, Rect anchor) async {
+    final action = await showStudyMenu<_EntryAction>(
       context: context,
-      showDragHandle: true,
-      builder: (context) {
-        final c = context.colors;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  entry.displayName,
-                  style: TextStyle(
-                    color: c.text,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  entry.path,
-                  style: TextStyle(color: c.subtitle, fontSize: 12),
-                ),
-                const SizedBox(height: 14),
-                if (entry.canInlinePreview)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.visibility_rounded),
-                    title: const Text('内置预览'),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(_openPreviewEntry(entry));
-                    },
-                  ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.open_in_new_rounded),
-                  title: const Text('外部打开'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    unawaited(_openEntryExternally(entry));
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.ios_share_rounded),
-                  title: const Text('分享条目'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    unawaited(_shareEntry(entry));
-                  },
-                ),
-              ],
-            ),
+      anchor: anchor,
+      title: entry.displayName,
+      subtitle: entry.path == entry.displayName ? null : entry.path,
+      items: [
+        if (entry.canInlinePreview)
+          const StudyMenuItem(
+            value: _EntryAction.preview,
+            label: '内置预览',
+            icon: Icons.visibility_outlined,
           ),
-        );
-      },
+        const StudyMenuItem(
+          value: _EntryAction.openExternal,
+          label: '外部打开',
+          icon: Icons.open_in_new_rounded,
+        ),
+        const StudyMenuItem(
+          value: _EntryAction.share,
+          label: '分享条目',
+          icon: Icons.ios_share_rounded,
+        ),
+      ],
     );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _EntryAction.preview:
+        await _openPreviewEntry(entry);
+      case _EntryAction.openExternal:
+        await _openEntryExternally(entry);
+      case _EntryAction.share:
+        await _shareEntry(entry);
+    }
   }
 
   Future<void> _extractAll() async {
@@ -849,7 +798,7 @@ class _ArchiveEntryTile extends StatelessWidget {
   final bool searching;
   final bool isCached;
   final VoidCallback onTap;
-  final VoidCallback? onMore;
+  final ValueChanged<Rect>? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -867,7 +816,7 @@ class _ArchiveEntryTile extends StatelessWidget {
         ? '${entry.childCount} 项'
         : _formatByteCount(entry.uncompressedSizeBytes);
 
-    return Material(
+    final tile = Material(
       color: c.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
@@ -972,9 +921,15 @@ class _ArchiveEntryTile extends StatelessWidget {
                   ),
                 ),
               if (onMore != null)
-                IconButton(
-                  onPressed: onMore,
-                  icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                Builder(
+                  builder: (buttonContext) => IconButton(
+                    tooltip: '更多条目操作',
+                    onPressed: () {
+                      final box = buttonContext.findRenderObject()! as RenderBox;
+                      onMore!(box.localToGlobal(Offset.zero) & box.size);
+                    },
+                    icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                  ),
                 )
               else
                 Icon(
@@ -988,16 +943,13 @@ class _ArchiveEntryTile extends StatelessWidget {
         ),
       ),
     );
+    if (onMore == null) return tile;
+    return GestureDetector(
+      onLongPressStart: (details) => onMore!(details.globalPosition & Size.zero),
+      onSecondaryTapUp: (details) => onMore!(details.globalPosition & Size.zero),
+      child: tile,
+    );
   }
-}
-
-enum _ArchiveOpenModeAction { openCompatibility, openStandard }
-
-String _archiveOpenModeLabel(_ArchiveOpenModeAction action) {
-  return switch (action) {
-    _ArchiveOpenModeAction.openCompatibility => '按兼容编码读取文件名',
-    _ArchiveOpenModeAction.openStandard => '按标准编码读取文件名',
-  };
 }
 
 class _ArchiveStatChip extends StatelessWidget {

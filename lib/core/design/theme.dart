@@ -163,34 +163,6 @@ abstract final class AppTheme {
         dividerColor: border,
         dividerHeight: 0.5,
       ),
-      popupMenuTheme: PopupMenuThemeData(
-        color: surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: AppTypography.bodyMedium.copyWith(color: textPrimary),
-        menuPadding: const EdgeInsets.symmetric(vertical: 6),
-      ),
-      menuTheme: MenuThemeData(
-        style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(surface),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 6),
-          ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-      ),
-      menuButtonTheme: MenuButtonThemeData(
-        style: MenuItemButton.styleFrom(
-          foregroundColor: textPrimary,
-          overlayColor: textPrimary,
-          minimumSize: const Size(160, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          textStyle: AppTypography.bodyMedium,
-        ),
-      ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
