@@ -33,29 +33,70 @@ class AppUpdateInfo {
     required this.checkedAt,
     this.availability = AppUpdateAvailability.available,
     this.latestVersion,
+    this.latestBuildNumber,
     this.releaseUrl,
     this.releaseNotes,
     this.errorMessage,
   });
 
+  factory AppUpdateInfo.fromRelease({
+    required AppBuildInfo currentBuild,
+    required String tag,
+    required String releaseUrl,
+    String? title,
+    String? notes,
+  }) {
+    final version = _normalizeReleaseVersion(tag);
+    final build = _tagBuild(version) ?? _releaseBuild(title, notes);
+    return AppUpdateInfo(
+      currentBuild: currentBuild,
+      checkedAt: DateTime.now(),
+      latestVersion: version.isEmpty ? null : version.split('+').first,
+      latestBuildNumber: build,
+      releaseUrl: releaseUrl,
+      releaseNotes: notes == null || notes.isEmpty ? null : notes,
+    );
+  }
+
   final AppBuildInfo currentBuild;
   final DateTime checkedAt;
   final AppUpdateAvailability availability;
   final String? latestVersion;
+  final int? latestBuildNumber;
   final String? releaseUrl;
   final String? releaseNotes;
   final String? errorMessage;
 
-  bool get hasUpdate =>
-      latestVersion != null &&
-      _compareSemanticVersions(latestVersion!, currentBuild.version) > 0;
+  bool get hasUpdate {
+    final latest = latestVersion;
+    if (latest == null || availability != AppUpdateAvailability.available) {
+      return false;
+    }
+    final remote = _SemanticVersion.tryParse(latest);
+    final installed = _SemanticVersion.tryParse(currentBuild.version);
+    if (remote == null || installed == null) return false;
+    final versionOrder = remote.compareTo(installed);
+    if (versionOrder != 0) return versionOrder > 0;
+    final publishedBuild = latestBuildNumber ?? _tagBuild(latest);
+    final installedBuild =
+        int.tryParse(currentBuild.buildNumber) ??
+        _tagBuild(currentBuild.version);
+    return publishedBuild != null &&
+        installedBuild != null &&
+        publishedBuild > installedBuild;
+  }
 
   bool get hasNoPublishedRelease =>
       availability == AppUpdateAvailability.noRelease;
   bool get isUnavailable => availability == AppUpdateAvailability.unavailable;
 
-  String? get displayLatestVersion =>
-      latestVersion == null ? null : _formatDisplayVersion(latestVersion!);
+  String? get displayLatestVersion {
+    final latest = latestVersion;
+    if (latest == null) return null;
+    final label = _formatDisplayVersion(latest.split('+').first);
+    final build = latestBuildNumber ?? _tagBuild(latest);
+    return build == null ? label : '$label ($build)';
+  }
 
   String get statusLabel {
     if (hasUpdate && displayLatestVersion != null) {
@@ -67,7 +108,7 @@ class AppUpdateInfo {
     if (isUnavailable) {
       return 'GitHub 不可达';
     }
-    return '当前 ${currentBuild.shortLabel}';
+    return '当前 ${currentBuild.fullLabel}';
   }
 }
 
@@ -128,19 +169,12 @@ final appUpdateInfoProvider = FutureProvider<AppUpdateInfo>((ref) async {
       );
     }
 
-    final latestVersion = _normalizeReleaseVersion(
-      release['tag_name']?.toString() ?? release['name']?.toString() ?? '',
-    );
-    final releaseNotes = release['body']?.toString().trim();
-
-    return AppUpdateInfo(
+    return AppUpdateInfo.fromRelease(
       currentBuild: currentBuild,
-      checkedAt: DateTime.now(),
-      latestVersion: latestVersion.isEmpty ? null : latestVersion,
+      tag: release['tag_name']?.toString() ?? release['name']?.toString() ?? '',
+      title: release['name']?.toString(),
+      notes: release['body']?.toString().trim(),
       releaseUrl: release['html_url']?.toString() ?? appRepositoryUrl,
-      releaseNotes: releaseNotes == null || releaseNotes.isEmpty
-          ? null
-          : releaseNotes,
     );
   } catch (error, stackTrace) {
     debugPrint('Failed to check GitHub releases: $error\n$stackTrace');
@@ -197,11 +231,9 @@ Future<AppUpdateInfo?> _tryResolveUpdateFromReleasesPage(
     }
 
     final rawTag = Uri.decodeComponent(tagMatch.group(1) ?? '');
-    final latestVersion = _normalizeReleaseVersion(rawTag);
-    return AppUpdateInfo(
+    return AppUpdateInfo.fromRelease(
       currentBuild: currentBuild,
-      checkedAt: DateTime.now(),
-      latestVersion: latestVersion.isEmpty ? null : latestVersion,
+      tag: rawTag,
       releaseUrl: '$appRepositoryUrl/releases/tag/$rawTag',
     );
   } catch (error, stackTrace) {
@@ -229,13 +261,27 @@ String _formatDisplayVersion(String raw) {
       .replaceAll('-rc', 'rc');
 }
 
-int _compareSemanticVersions(String left, String right) {
-  final parsedLeft = _SemanticVersion.tryParse(left);
-  final parsedRight = _SemanticVersion.tryParse(right);
-  if (parsedLeft == null || parsedRight == null) {
-    return left.compareTo(right);
-  }
-  return parsedLeft.compareTo(parsedRight);
+// A numeric +suffix is the Flutter build number. Older releases kept the
+// number in their title or dated header. Never scan changelog prose, which
+// can mention higher builds belonging to other versions.
+int? _tagBuild(String version) {
+  final parts = version.split('+');
+  if (parts.length != 2 || !RegExp(r'^\d+$').hasMatch(parts.last)) return null;
+  return int.tryParse(parts.last);
+}
+
+int? _releaseBuild(String? title, String? notes) {
+  final match = RegExp(
+    r'\bbuild\s+(\d+)\s*\)?$',
+    caseSensitive: false,
+  ).firstMatch(title?.trim() ?? '');
+  if (match != null) return int.tryParse(match[1]!);
+  if (notes == null) return null;
+  final header = RegExp(
+    r'^(?:# [^\r\n]*\r?\n\s*)?\d{4}-\d{2}-\d{2}\s*·\s*build\s+(\d+)(?:\s*·|$)',
+    caseSensitive: false,
+  ).firstMatch(notes.trim());
+  return header == null ? null : int.tryParse(header[1]!);
 }
 
 class _SemanticVersion implements Comparable<_SemanticVersion> {
@@ -260,7 +306,7 @@ class _SemanticVersion implements Comparable<_SemanticVersion> {
     final buildSplit = normalized.split('+');
     final preSplit = buildSplit.first.split('-');
     final core = preSplit.first.split('.');
-    if (core.length < 3) {
+    if (core.length != 3) {
       return null;
     }
 

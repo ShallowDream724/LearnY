@@ -187,11 +187,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       children: [
                         SettingsRow(
                           title: '版本',
-                          subtitle: buildInfo?.shortLabel ?? '读取中...',
+                          subtitle: buildInfo?.fullLabel ?? '读取中...',
                         ),
                         SettingsRow(
                           title: _checkingUpdates ? '正在检查更新' : '检查更新',
-                          subtitle: _buildUpdateSubtitle(updateInfo),
+                          subtitle: updateInfo?.statusLabel ?? '检查中...',
                           trailingColor: updateInfo?.hasUpdate == true
                               ? AppColors.warning
                               : null,
@@ -210,7 +210,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           onTap: () => showLicensePage(
                             context: context,
                             applicationName: 'LearnY',
-                            applicationVersion: buildInfo?.shortLabel,
+                            applicationVersion: buildInfo?.fullLabel,
                           ),
                         ),
                       ],
@@ -343,22 +343,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return '清华大学';
     }
     return '清华大学 · $department';
-  }
-
-  String _buildUpdateSubtitle(AppUpdateInfo? updateInfo) {
-    if (updateInfo == null) {
-      return '检查中...';
-    }
-    if (updateInfo.hasUpdate && updateInfo.displayLatestVersion != null) {
-      return '发现 ${updateInfo.displayLatestVersion}';
-    }
-    if (updateInfo.hasNoPublishedRelease) {
-      return '暂无发布';
-    }
-    if (updateInfo.isUnavailable) {
-      return 'GitHub 不可达';
-    }
-    return '当前 ${updateInfo.currentBuild.shortLabel}';
   }
 
   String _buildAutoReloginSummary({
