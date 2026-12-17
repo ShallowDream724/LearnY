@@ -17,20 +17,17 @@ class SearchField {
 }
 
 class SearchDocument {
-  SearchDocument({
-    required this.result,
-    required this.fields,
-    this.fileExtension,
-  }) : _indexedFields = fields
-           .map(_IndexedSearchField.fromField)
-           .whereType<_IndexedSearchField>()
-           .toList(growable: false);
+  SearchDocument({required this.result, required this.fields})
+    : _indexedFields = fields
+          .map(_IndexedSearchField.fromField)
+          .whereType<_IndexedSearchField>()
+          .toList(growable: false);
 
   final SearchResult result;
   final List<SearchField> fields;
-  final String? fileExtension;
   final List<_IndexedSearchField> _indexedFields;
 
+  String? get fileExtension => result.fileExtension;
   bool get isFavorite => result.isFavorite;
   bool get isDownloaded => result.isDownloaded;
 

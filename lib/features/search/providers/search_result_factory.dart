@@ -1,4 +1,5 @@
 import '../../../core/database/database.dart' as db;
+import '../../../core/files/file_access_resolver.dart';
 import '../../../core/files/file_models.dart';
 import 'search_engine.dart';
 import 'search_models.dart';
@@ -82,6 +83,9 @@ SearchDocument? buildNotificationAttachmentSearchDocument(
     return null;
   }
   final assetKey = attachment.cacheKeyForCourse(notification.courseId);
+  final fileName = const FileAccessResolver().resolveName(
+    title: attachment.name,
+  );
   return SearchDocument(
     result: SearchResult(
       key: 'notificationAttachment:$assetKey',
@@ -90,7 +94,8 @@ SearchDocument? buildNotificationAttachmentSearchDocument(
       id: attachment.id,
       courseId: notification.courseId,
       courseName: courseName,
-      title: attachment.name,
+      title: fileName.displayName,
+      fileExtension: fileName.extension,
       subtitle: _attachmentSubtitle(
         courseName: courseName,
         label: '通知附件',
@@ -106,7 +111,6 @@ SearchDocument? buildNotificationAttachmentSearchDocument(
       isFavorite: bookmarkKeys.contains(assetKey),
       isDownloaded: cachedAssetKeys.contains(assetKey),
     ),
-    fileExtension: _normalizeExtension(attachment.fileType),
     fields: [
       SearchField(
         attachment.name,
@@ -118,7 +122,7 @@ SearchDocument? buildNotificationAttachmentSearchDocument(
       SearchField(notification.content, weight: 2.8),
       SearchField(courseName, weight: 2.4, enablePhonetic: true),
       SearchField('通知附件', weight: 2.8),
-      SearchField(attachment.fileType, weight: 2.2),
+      SearchField(fileName.extension, weight: 2.2),
     ],
   );
 }
@@ -216,6 +220,10 @@ SearchDocument buildCourseFileSearchDocument(
   final isDownloaded =
       file.localDownloadState == 'downloaded' ||
       cachedAssetKeys.contains(file.id);
+  final fileName = const FileAccessResolver().resolveName(
+    title: file.title,
+    fileType: file.fileType,
+  );
   return SearchDocument(
     result: SearchResult(
       key: 'courseFile:${file.id}',
@@ -224,7 +232,8 @@ SearchDocument buildCourseFileSearchDocument(
       id: file.id,
       courseId: file.courseId,
       courseName: courseName,
-      title: file.title,
+      title: fileName.displayName,
+      fileExtension: fileName.extension,
       subtitle: file.size.isEmpty ? courseName : '$courseName · ${file.size}',
       section: buildExactSectionMeta(SearchResultKind.courseFile),
       fileRouteData: FileDetailRouteData.courseFile(
@@ -235,12 +244,11 @@ SearchDocument buildCourseFileSearchDocument(
       isFavorite: bookmarkKeys.contains(file.id),
       isDownloaded: isDownloaded,
     ),
-    fileExtension: _normalizeExtension(file.fileType),
     fields: [
       SearchField(file.title, weight: 4, isPrimary: true, enablePhonetic: true),
       SearchField(file.description, weight: 3.1),
       SearchField(courseName, weight: 2.4, enablePhonetic: true),
-      SearchField(file.fileType, weight: 2.5),
+      SearchField(fileName.extension, weight: 2.5),
       SearchField(file.categoryTitle ?? '', weight: 2.2, enablePhonetic: true),
       SearchField(file.comment ?? '', weight: 1.8),
     ],
@@ -264,6 +272,9 @@ Iterable<SearchDocument> _buildHomeworkAttachmentDocument({
     return;
   }
   final assetKey = attachment.cacheKeyForCourse(homework.courseId);
+  final fileName = const FileAccessResolver().resolveName(
+    title: attachment.name,
+  );
   yield SearchDocument(
     result: SearchResult(
       key: '${kind.name}:$assetKey',
@@ -272,7 +283,8 @@ Iterable<SearchDocument> _buildHomeworkAttachmentDocument({
       id: attachment.id,
       courseId: homework.courseId,
       courseName: courseName,
-      title: attachment.name,
+      title: fileName.displayName,
+      fileExtension: fileName.extension,
       subtitle: _attachmentSubtitle(
         courseName: courseName,
         label: label,
@@ -288,7 +300,6 @@ Iterable<SearchDocument> _buildHomeworkAttachmentDocument({
       isFavorite: bookmarkKeys.contains(assetKey),
       isDownloaded: cachedAssetKeys.contains(assetKey),
     ),
-    fileExtension: _normalizeExtension(attachment.fileType),
     fields: [
       SearchField(
         attachment.name,
@@ -303,7 +314,7 @@ Iterable<SearchDocument> _buildHomeworkAttachmentDocument({
       SearchField(homework.gradeContent ?? '', weight: 2.1),
       SearchField(homework.submittedContent ?? '', weight: 2.0),
       SearchField(homework.answerContent ?? '', weight: 2.0),
-      SearchField(attachment.fileType, weight: 2.2),
+      SearchField(fileName.extension, weight: 2.2),
     ],
   );
 }
@@ -333,13 +344,6 @@ String _attachmentSubtitle({
     return '$courseName · $label';
   }
   return '$courseName · $label · $size';
-}
-
-String? _normalizeExtension(String? rawExtension) {
-  if (rawExtension == null || rawExtension.isEmpty) {
-    return null;
-  }
-  return rawExtension.replaceFirst('.', '').trim().toLowerCase();
 }
 
 FileAttachmentKind _attachmentKindForSearchResult(SearchResultKind kind) {

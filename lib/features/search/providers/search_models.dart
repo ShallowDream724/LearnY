@@ -55,6 +55,7 @@ class SearchResult {
     required this.subtitle,
     required this.section,
     this.fileRouteData,
+    this.fileExtension,
     this.isFavorite = false,
     this.isDownloaded = false,
   });
@@ -69,6 +70,7 @@ class SearchResult {
   final String subtitle;
   final SearchSectionMeta section;
   final FileDetailRouteData? fileRouteData;
+  final String? fileExtension;
   final bool isFavorite;
   final bool isDownloaded;
 
@@ -91,6 +93,7 @@ class SearchResult {
       subtitle: subtitle,
       section: section ?? this.section,
       fileRouteData: fileRouteData,
+      fileExtension: fileExtension,
       isFavorite: isFavorite ?? this.isFavorite,
       isDownloaded: isDownloaded ?? this.isDownloaded,
     );

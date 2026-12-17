@@ -26,11 +26,11 @@ void main() {
         title: title,
         subtitle: '土力学',
         section: buildExactSectionMeta(kind),
+        fileExtension: fileExtension,
         isFavorite: isFavorite,
         isDownloaded: isDownloaded,
       ),
       fields: fields,
-      fileExtension: fileExtension,
     );
   }
 
