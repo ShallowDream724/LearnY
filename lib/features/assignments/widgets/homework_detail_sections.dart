@@ -315,7 +315,7 @@ class HomeworkGradeSection extends StatelessWidget {
               ),
             ],
           ),
-          if (hasMeaningfulHomeworkHtml(homework.gradeContent)) ...[
+          if (hasHomeworkGradeComment(homework.gradeContent)) ...[
             const SizedBox(height: 16),
             Divider(color: c.border, height: 1),
             const SizedBox(height: 12),

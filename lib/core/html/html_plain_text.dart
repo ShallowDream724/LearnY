@@ -3,8 +3,10 @@ import 'package:html/parser.dart' as html_parser;
 
 /// Decode once through the HTML parser. Comments (including Word's conditional
 /// markup) are not submission text, while encoded literal markup stays text.
-String stripHtmlToPlainText(String html) {
-  final fragment = html_parser.parseFragment(html);
+String stripHtmlToPlainText(String html) =>
+    htmlFragmentToPlainText(html_parser.parseFragment(html));
+
+String htmlFragmentToPlainText(dom.DocumentFragment fragment) {
   final buffer = StringBuffer();
   void write(dom.Node node) {
     if (node is dom.Text) {
@@ -13,7 +15,7 @@ String stripHtmlToPlainText(String html) {
     }
     if (node is! dom.Element) return;
     final tag = node.localName;
-    if (const {'script', 'style', 'img'}.contains(tag)) return;
+    if (const {'script', 'style', 'template', 'img'}.contains(tag)) return;
     if (tag == 'br') {
       buffer.write('\n');
       return;

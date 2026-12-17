@@ -70,7 +70,7 @@ bool hasVisibleHtmlContent(String? html, {RegExp? placeholderOnly}) {
   if (fragment.querySelector('img') != null) {
     return true;
   }
-  final text = stripHtmlToPlainText(html);
+  final text = htmlFragmentToPlainText(fragment);
   if (text.isEmpty) {
     return false;
   }
@@ -124,6 +124,10 @@ List<Widget> _buildBlockWidgets(
 
     final tag = (node.localName ?? '').toLowerCase();
     switch (tag) {
+      case 'script':
+      case 'style':
+      case 'template':
+        break;
       case 'img':
         flushInline();
         addWithSpacing([
@@ -264,6 +268,9 @@ List<InlineSpan> _buildInlineSpans(
           ),
         );
         break;
+      case 'script':
+      case 'style':
+      case 'template':
       case 'img':
         break;
       default:
@@ -307,7 +314,8 @@ Uri? _resolveHtmlUri(String? raw, Uri baseUri) {
   if (raw == null || raw.trim().isEmpty) {
     return null;
   }
-  return baseUri.resolve(raw.trim());
+  final uri = Uri.tryParse(raw.trim());
+  return uri == null ? null : baseUri.resolveUri(uri);
 }
 
 class _HtmlListBlock extends StatelessWidget {

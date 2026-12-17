@@ -26,7 +26,7 @@ class PendingAssignments extends ConsumerWidget {
   final List<HomeworkSummary> assignments;
   final int pendingAssignments;
   final void Function(HomeworkSummary hw)? onTap;
-  final Future<void> Function(HomeworkSummary hw, Offset anchor)? onLongPress;
+  final Future<void> Function(HomeworkSummary hw, Rect anchor)? onLongPress;
 
   Future<void> _configure(BuildContext context, WidgetRef ref) async {
     final hours = await showDialog<int>(
@@ -98,10 +98,16 @@ class PendingAssignments extends ConsumerWidget {
           GestureDetector(
             onLongPressStart: onLongPress == null
                 ? null
-                : (details) => onLongPress!(homework, details.globalPosition),
+                : (details) => onLongPress!(
+                    homework,
+                    details.globalPosition & Size.zero,
+                  ),
             onSecondaryTapDown: onLongPress == null
                 ? null
-                : (details) => onLongPress!(homework, details.globalPosition),
+                : (details) => onLongPress!(
+                    homework,
+                    details.globalPosition & Size.zero,
+                  ),
             child: Material(
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(8),
@@ -163,7 +169,7 @@ class PendingAssignments extends ConsumerWidget {
                                       as RenderBox;
                               onLongPress!(
                                 homework,
-                                box.localToGlobal(box.size.center(Offset.zero)),
+                                box.localToGlobal(Offset.zero) & box.size,
                               );
                             },
                           ),

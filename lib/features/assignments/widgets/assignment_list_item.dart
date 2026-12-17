@@ -23,7 +23,7 @@ class AssignmentListItem extends StatelessWidget {
   final DateTime now;
   final bool noSubmissionNeeded;
   final VoidCallback onTap;
-  final ValueChanged<Offset>? onReminder;
+  final ValueChanged<Rect>? onReminder;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +43,12 @@ class AssignmentListItem extends StatelessWidget {
       grade: homework.grade,
       gradeLevel: homework.gradeLevel,
     );
+    final hasGrade = homework.graded && grade.hasDisplayValue;
+    final numericGrade = hasGrade && grade.isNumeric;
+    final gradeComment = homework.graded
+        ? homeworkGradeCommentPreview(homework.gradeContent)
+        : null;
+    final commentIsOutcome = !hasGrade && gradeComment != null;
     final status = homework.graded
         ? '已批改'
         : homework.submitted
@@ -65,6 +71,11 @@ class AssignmentListItem extends StatelessWidget {
         : formatRelativeDeadlineLabel(deadline, now: now);
     final hasReminder =
         onReminder != null && !homework.graded && !homework.submitted;
+    final outcomeLabel = hasGrade
+        ? grade.primaryLabel!
+        : gradeComment ?? status;
+    final hasSeparateComment =
+        hasGrade && gradeComment != null && gradeComment != outcomeLabel;
 
     Widget title() => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -113,11 +124,9 @@ class AssignmentListItem extends StatelessWidget {
       ),
     );
     Widget outcome() {
-      final hasGrade = homework.graded && grade.hasDisplayValue;
-      final numericGrade = hasGrade && grade.isNumeric;
       final primary = Text.rich(
         TextSpan(
-          text: hasGrade ? grade.primaryLabel! : status,
+          text: outcomeLabel,
           children: numericGrade
               ? [
                   TextSpan(
@@ -131,6 +140,8 @@ class AssignmentListItem extends StatelessWidget {
         ),
         maxLines: 1,
         textAlign: TextAlign.right,
+        overflow: TextOverflow.ellipsis,
+        semanticsLabel: commentIsOutcome ? '批改评语：$outcomeLabel' : null,
         style: AppTypography.titleMedium.copyWith(
           color: state.accent,
           fontSize: numericGrade ? 30 : 15,
@@ -138,21 +149,8 @@ class AssignmentListItem extends StatelessWidget {
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       );
-      final content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (numericGrade)
-            FittedBox(fit: BoxFit.scaleDown, child: primary)
-          else
-            primary,
-          if (!hasGrade && hasReminder) ...[
-            const SizedBox(height: 4),
-            Icon(Icons.keyboard_arrow_down, size: 14, color: c.subtitle),
-          ],
-        ],
-      );
-      if (!hasReminder) return content;
+      if (numericGrade) return FittedBox(fit: BoxFit.scaleDown, child: primary);
+      if (!hasReminder) return primary;
       return Builder(
         builder: (buttonContext) => Tooltip(
           message: '作业提醒设置',
@@ -160,11 +158,22 @@ class AssignmentListItem extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             onTap: () {
               final box = buttonContext.findRenderObject()! as RenderBox;
-              onReminder!(box.localToGlobal(box.size.center(Offset.zero)));
+              onReminder!(box.localToGlobal(Offset.zero) & box.size);
             },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              child: content,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: primary),
+                  const SizedBox(width: 3),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: state.accent,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -173,10 +182,10 @@ class AssignmentListItem extends StatelessWidget {
 
     return GestureDetector(
       onSecondaryTapDown: hasReminder
-          ? (details) => onReminder!(details.globalPosition)
+          ? (details) => onReminder!(details.globalPosition & Size.zero)
           : null,
       onLongPressStart: hasReminder
-          ? (details) => onReminder!(details.globalPosition)
+          ? (details) => onReminder!(details.globalPosition & Size.zero)
           : null,
       child: Material(
         color: c.surface.withValues(alpha: 0.7),
@@ -188,14 +197,19 @@ class AssignmentListItem extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final wide =
-                    constraints.maxWidth >= 660 &&
-                    MediaQuery.textScalerOf(context).scale(14) < 20;
-                final stacked =
-                    constraints.maxWidth < 300 ||
-                    MediaQuery.textScalerOf(context).scale(14) >= 23;
+                final width = constraints.maxWidth;
+                final scaledText = MediaQuery.textScalerOf(context).scale(14);
+                final wide = width >= 660 && scaledText < 20;
+                final stacked = width < 300 || scaledText >= 23;
+                final outcomeWidth = wide
+                    ? width * 0.25
+                    : hasReminder
+                    ? MediaQuery.textScalerOf(context).scale(15) * 4 + 21
+                    : 78.0;
+                final result = outcome();
+                final Widget summary;
                 if (stacked) {
-                  return Column(
+                  summary = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       title(),
@@ -204,37 +218,66 @@ class AssignmentListItem extends StatelessWidget {
                         children: [
                           Expanded(child: deadlineText()),
                           const SizedBox(width: 16),
-                          Flexible(child: outcome()),
+                          Flexible(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: result,
+                            ),
+                          ),
                         ],
                       ),
                     ],
                   );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: wide
-                          ? title()
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                title(),
-                                const SizedBox(height: 10),
-                                deadlineText(),
-                              ],
-                            ),
-                    ),
-                    if (wide) ...[
-                      const SizedBox(width: 24),
-                      SizedBox(width: 152, child: deadlineText()),
+                } else {
+                  summary = Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: wide
+                            ? title()
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  title(),
+                                  const SizedBox(height: 10),
+                                  deadlineText(),
+                                ],
+                              ),
+                      ),
+                      if (wide) ...[
+                        const SizedBox(width: 24),
+                        SizedBox(width: 152, child: deadlineText()),
+                      ],
+                      const SizedBox(width: 18),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: outcomeWidth,
+                          maxWidth: commentIsOutcome && !wide
+                              ? width * 0.4
+                              : outcomeWidth,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          widthFactor: 1,
+                          child: result,
+                        ),
+                      ),
                     ],
-                    const SizedBox(width: 18),
-                    SizedBox(
-                      width: wide ? 104 : 78,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: outcome(),
+                  );
+                }
+                if (!hasSeparateComment) return summary;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    summary,
+                    const SizedBox(height: 8),
+                    Text(
+                      gradeComment,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      semanticsLabel: '批改评语：$gradeComment',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: c.subtitle,
                       ),
                     ),
                   ],

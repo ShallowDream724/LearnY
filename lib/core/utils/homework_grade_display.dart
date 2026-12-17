@@ -1,5 +1,42 @@
+import 'package:html/parser.dart' as html_parser;
+
 import '../api/enums.dart';
 import '../api/utils.dart';
+import '../html/html_plain_text.dart';
+
+final _invisibleCommentCharacters = RegExp(r'[\u200B\u2060\uFEFF]');
+final _commentWhitespace = RegExp(r'\s+');
+final _placeholderComment = RegExp(
+  r'^(?:[>\-–—→➡➔➜➝• ]+|null|undefined)$',
+  caseSensitive: false,
+);
+
+/// The visible text of a comment in one line. The list controls its width.
+String? homeworkGradeCommentPreview(String? gradeContent) =>
+    gradeContent == null || gradeContent.trim().isEmpty
+    ? null
+    : _normalizeGradeComment(
+        gradeContent.contains('<') || gradeContent.contains('&')
+            ? stripHtmlToPlainText(gradeContent)
+            : gradeContent,
+      );
+
+bool hasHomeworkGradeComment(String? gradeContent) {
+  if (gradeContent == null || gradeContent.trim().isEmpty) return false;
+  final fragment = html_parser.parseFragment(gradeContent);
+  return fragment
+          .querySelectorAll('img[src]')
+          .any((image) => image.attributes['src']!.trim().isNotEmpty) ||
+      _normalizeGradeComment(htmlFragmentToPlainText(fragment)) != null;
+}
+
+String? _normalizeGradeComment(String text) {
+  final line = text
+      .replaceAll(_invisibleCommentCharacters, '')
+      .replaceAll(_commentWhitespace, ' ')
+      .trim();
+  return line.isEmpty || _placeholderComment.hasMatch(line) ? null : line;
+}
 
 class HomeworkGradeDisplay {
   const HomeworkGradeDisplay({

@@ -14,7 +14,7 @@ Future<void> showAssignmentReminderAction({
   required Homework homework,
   required String courseName,
   required bool noSubmissionNeeded,
-  required Offset anchor,
+  required Rect anchor,
 }) async {
   final action = await showHomeworkReminderMenu(
     context,
