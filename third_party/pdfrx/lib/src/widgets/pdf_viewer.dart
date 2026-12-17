@@ -433,6 +433,7 @@ class _PdfViewerState extends State<PdfViewer>
   }
 
   Future<void> _notifyDocumentLoadFinished({required bool succeeded}) async {
+    if (widget.params.onDocumentLoadFinished == null) return;
     if (succeeded) {
       // FIXME: This is a temporary workaround to wait until the initial page is loaded.
       while (mounted) {

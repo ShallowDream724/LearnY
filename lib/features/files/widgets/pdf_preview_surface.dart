@@ -4,31 +4,80 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart'
     show CupertinoTheme, CupertinoThemeData, cupertinoTextSelectionControls;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/auth/auth_controller.dart';
 import '../../../core/design/app_theme_colors.dart';
 import '../../../core/design/app_toast.dart';
+import '../../../core/files/file_models.dart';
+import '../../../core/files/preview/pdf_reading_progress_store.dart';
 import 'file_preview_feedback.dart';
 
-class PdfPreviewSurface extends StatefulWidget {
+class PdfPreviewSurface extends ConsumerWidget {
   const PdfPreviewSurface({
     super.key,
+    required this.item,
     required this.filePath,
     required this.onOpenExternal,
     this.contentRevision,
   });
 
+  final FileDetailItem item;
   final String filePath;
   final VoidCallback onOpenExternal;
   final int? contentRevision;
 
   @override
-  State<PdfPreviewSurface> createState() => _PdfPreviewSurfaceState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(authProvider.select((auth) => auth.username));
+    final store = ref.watch(pdfReadingProgressStoreProvider);
+    return _PdfReader(
+      key: ValueKey((
+        account,
+        item.sourceKind,
+        item.courseId,
+        item.cacheKey,
+        filePath,
+        contentRevision,
+        store,
+      )),
+      account: account,
+      item: item,
+      filePath: filePath,
+      contentRevision: contentRevision,
+      progressStore: store,
+      onOpenExternal: onOpenExternal,
+    );
+  }
 }
 
-class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
+class _PdfReader extends StatefulWidget {
+  const _PdfReader({
+    super.key,
+    required this.account,
+    required this.item,
+    required this.filePath,
+    required this.contentRevision,
+    required this.progressStore,
+    required this.onOpenExternal,
+  });
+
+  final String? account;
+  final FileDetailItem item;
+  final String filePath;
+  final VoidCallback onOpenExternal;
+  final int? contentRevision;
+  final PdfReadingProgressStore progressStore;
+
+  @override
+  State<_PdfReader> createState() => _PdfReaderState();
+}
+
+class _PdfReaderState extends State<_PdfReader> {
   static const _chromeHideDelay = Duration(seconds: 3);
+  static const _progressSaveDelay = Duration(milliseconds: 500);
   static const _selectionHandleHitBoxSize = 44.0;
   static const _leftSelectionHandleVerticalBias = 0.48;
   static const _scrollThumbWidth = 6.0;
@@ -37,11 +86,16 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
   late final PdfViewerController _controller;
   late final TextEditingController _pageInputController;
   late final FocusNode _pageInputFocusNode;
+  late final AppLifecycleListener _lifecycleListener;
   Timer? _chromeTimer;
+  Timer? _progressTimer;
+  PdfReadingProgress? _readingProgress;
+  bool _loadedProgress = false;
+  bool _isCurrentRoute = true;
+  int? _lastQueuedPage;
 
   int _pageCount = 0;
   int _currentPage = 1;
-  String? _errorMessage;
   bool _chromeVisible = true;
   bool _hasSelectedText = false;
   bool _isDraggingSelectionHandle = false;
@@ -70,14 +124,58 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
           _showChrome();
         }
       });
+    _lifecycleListener = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state != AppLifecycleState.resumed) _flushReadingProgress();
+      },
+    );
+    final account = widget.account;
+    _loadedProgress = account == null;
+    if (account != null) unawaited(_loadReadingProgress(account));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
+    if (_isCurrentRoute && !isCurrentRoute) _flushReadingProgress();
+    _isCurrentRoute = isCurrentRoute;
   }
 
   @override
   void dispose() {
+    _flushReadingProgress();
+    _lifecycleListener.dispose();
     _chromeTimer?.cancel();
     _pageInputController.dispose();
     _pageInputFocusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadReadingProgress(String account) async {
+    final progress = await widget.progressStore.load(
+      account: account,
+      item: widget.item,
+      localPath: widget.filePath,
+    );
+    if (!mounted) return;
+    setState(() {
+      _readingProgress = progress;
+      _loadedProgress = true;
+    });
+  }
+
+  void _flushReadingProgress() {
+    _progressTimer?.cancel();
+    final progress = _readingProgress;
+    if (!_isCurrentRoute ||
+        progress == null ||
+        _pageCount == 0 ||
+        _lastQueuedPage == _currentPage) {
+      return;
+    }
+    _lastQueuedPage = _currentPage;
+    unawaited(widget.progressStore.save(progress, _currentPage));
   }
 
   Future<void> _handlePdfLink(PdfLink link) async {
@@ -468,23 +566,33 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
+    if (!_loadedProgress) return const PreparingPreviewView();
+    return PopScope<Object?>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) return;
+        _flushReadingProgress();
+        _isCurrentRoute = false;
+      },
+      child: _buildReader(context),
+    );
+  }
 
-    if (_errorMessage != null) {
-      return PreviewUnavailable(
-        message: _errorMessage!,
-        onOpenExternal: widget.onOpenExternal,
-      );
-    }
+  Widget _buildReader(BuildContext context) {
+    final c = context.colors;
+    final documentVersion = _readingProgress?.fileVersion;
+    final contentRevision = widget.contentRevision;
 
     return Stack(
       children: [
         PdfViewer(
           PdfDocumentRefFile(
             widget.filePath,
-            key: widget.contentRevision == null
+            key: documentVersion == null && contentRevision == null
                 ? null
-                : PdfDocumentRefKey(widget.filePath, [widget.contentRevision]),
+                : PdfDocumentRefKey(widget.filePath, [
+                    documentVersion,
+                    contentRevision,
+                  ]),
           ),
           controller: _controller,
           params: PdfViewerParams(
@@ -502,6 +610,10 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
               spreadRadius: 1.5,
               offset: const Offset(0, 8),
             ),
+            calculateInitialPageNumber: (document, _) {
+              final remembered = _readingProgress?.page ?? 1;
+              return math.min(remembered, math.max(1, document.pages.length));
+            },
             onViewerReady: (document, controller) {
               if (!mounted) {
                 return;
@@ -510,30 +622,32 @@ class _PdfPreviewSurfaceState extends State<PdfPreviewSurface> {
                 _pageCount = document.pages.length;
                 _currentPage = controller.pageNumber ?? 1;
               });
+              _lastQueuedPage = _currentPage;
               _syncPageInput();
               _showChrome();
             },
             onPageChanged: (pageNumber) {
-              if (!mounted || pageNumber == null) {
+              if (!mounted ||
+                  pageNumber == null ||
+                  pageNumber < 1 ||
+                  pageNumber > _pageCount ||
+                  pageNumber == _currentPage) {
                 return;
               }
               setState(() => _currentPage = pageNumber);
+              if (_readingProgress != null && _isCurrentRoute) {
+                _progressTimer?.cancel();
+                _progressTimer = Timer(
+                  _progressSaveDelay,
+                  _flushReadingProgress,
+                );
+              }
               if (!_pageInputFocusNode.hasFocus) {
                 _syncPageInput();
               }
               if (!_hasSelectedText) {
                 _showChrome();
               }
-            },
-            onDocumentLoadFinished: (documentRef, succeeded) {
-              if (succeeded || !mounted) {
-                return;
-              }
-              final listenable = documentRef.resolveListenable();
-              final error = listenable.error;
-              setState(() {
-                _errorMessage = error == null ? 'PDF 预览失败' : 'PDF 预览失败：$error';
-              });
             },
             onGeneralTap: _handleGeneralTap,
             linkHandlerParams: PdfLinkHandlerParams(

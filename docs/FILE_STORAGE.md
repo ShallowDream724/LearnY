@@ -63,8 +63,9 @@ alone is insufficient. During a replacement download the reader is unmounted,
 so completion opens the new file even when its path is unchanged. This applies
 to PDF, ZIP, images and text through the common file detail screen.
 
-Preview preparation awaits text/ZIP work inside its error boundary so asynchronous
-read/parse failures return the normal preview fallback.
+Preview preparation awaits text and archive work inside its error boundary.
+Text previews stop decoding after the visible limit, including for large files
+inside an archive. Read and parse failures return the normal preview fallback.
 
 Downloads and inline HTML images share structural session-page detection with
 the API client. Learn's HTTP 200 expiry pages and HTTP 401/403 can trigger one
@@ -76,7 +77,7 @@ an 8192-byte prefix as UTF-8 so Chinese error markers remain recognizable.
 MIME is not treated as proof of file format; see the bounded production samples
 in [SCHOOL_INTERFACES.md](SCHOOL_INTERFACES.md).
 
-## PDF and ZIP Preview
+## PDF reading progress
 
 PDFs use the local `pdfrx` 2.2.24 Flutter viewer with `pdfrx_engine` 0.3.9/PDFium,
 after the download has been published. The local engine source captures the
@@ -88,19 +89,38 @@ prove encryption; attempting to open an unpublished path was one such failure.
 Each viewer limits rendered image caching to 32 MiB and preloads only half a
 viewport vertically. This bounds raster caching, not PDFium's total native memory.
 
-ZIP is an active preview capability: registry → preparation service → archive
-inspection → archive browser → selected-entry extraction → shared file preview.
-The archive service owns filename decoding, extraction paths and caching; the
-browser owns navigation and actions. An isolate opens `InputFileStream`, reads
-central-directory metadata and streams selected output through a bounded buffer.
-Only metadata and published paths return to the UI isolate. Requests for the same
-item share a Future; writes within a container are serialized and cleanup waits
-for active writes. Extracted length and CRC are checked in a same-volume temporary
-directory before rename publishes the output. Failed work removes temporary data;
-empty files and decoded Chinese filenames remain valid entries.
+`PdfReadingProgressStore` keeps the last page in local app state for each
+account, source, course, asset and file edition. Size, modification time and
+change time identify the local edition without hashing the PDF. A replaced
+file or a freshly extracted copy can start a new record. Writes are coalesced
+for 500 ms and flushed on navigation and lifecycle changes. Reopening waits
+for pending writes. The local pdfrx viewer skips its page-load polling loop
+when no completion callback is registered.
 
-The `.archive` directory under `LearnY Files` remains reserved for extracted
-archive previews.
+## Archive preview
+
+ZIP and RAR share the preview registry, browser, search, cache and entry viewer.
+`ArchiveSource` provides metadata and an ordered, streaming read interface.
+The worker builds the sorted directory tree, bounds output and verifies integrity
+before publishing each temporary file by same-volume rename. Only metadata and
+published paths return to the UI isolate. The default limits are 4,000 entries,
+1 GiB of declared output and 64 path components. UTF-8 and legacy Chinese ZIP
+name decoding live in `ZipArchiveSource`, which reads the central directory
+and checks the streamed CRC.
+
+`RarArchiveSource` lists RAR4/5 headers without inflating payloads. The pinned
+[UnRAR adapter](../third_party/unrar/README.md) uses a worker-local native
+handle and synchronous data callbacks. UnRAR verifies the checksum. The app
+owns output paths and skips links. A solid archive may require decoding earlier
+entries to reach a later one. Extracting all entries uses one sequential pass.
+Encrypted content, split volumes and dictionaries above 64 MiB use the external
+app fallback. The dictionary limit bounds one decoder allocation, not total RSS.
+
+The `.archive` directory under `LearnY Files` holds extracted files. Concurrent
+requests for an entry share one operation. Writers serialize by container and
+cleanup waits for them. Automatic stale-cache scans run at most daily for the
+active root. Cache hits preserve file timestamps for PDF progress. Replacing an
+archive invalidates the corresponding extraction cache.
 
 ## Saving Images to the Gallery
 

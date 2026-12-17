@@ -80,6 +80,7 @@ class _FilePreviewViewState extends ConsumerState<FilePreviewView> {
 
         return switch (preview) {
           PdfPreparedFilePreview() => PdfPreviewSurface(
+            item: widget.item,
             filePath: preview.filePath,
             contentRevision: widget.contentRevision,
             onOpenExternal: widget.onOpenExternal,

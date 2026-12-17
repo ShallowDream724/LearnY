@@ -23,6 +23,7 @@ abstract final class AppStateKeys {
       'home_schedule_remote_refresh_state';
   static const String homeworkNoSubmissionNeededPrefix =
       'homework_no_submission_needed';
+  static const String pdfReadingProgressPrefix = 'pdf_reading_progress';
 
   static String homeScheduleSemesterCache(String semesterId) =>
       '$homeScheduleSemesterCachePrefix::$semesterId';
