@@ -49,6 +49,9 @@ dependencies:
   mime: ^2.0.0
   crypto: ^3.0.7
   archive: ^4.0.9
+  ffi: ^2.2.0
+  # The streaming reader uses the generated UnRAR ABI from this exact release.
+  unrar: 0.2.0
   xml: ^6.6.1
   share_plus: ^10.1.4
   gal: ^2.3.3
@@ -89,6 +92,8 @@ dev_dependencies:
   webview_flutter_platform_interface: ^2.14.0
 
 dependency_overrides:
+  unrar:
+    path: third_party/unrar
   pdfrx:
     path: third_party/pdfrx
   pdfrx_engine:
