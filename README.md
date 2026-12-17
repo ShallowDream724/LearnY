@@ -6,13 +6,13 @@
 
 [![Release](https://img.shields.io/github/v/release/ShallowDream724/LearnY?include_prereleases&display_name=tag&label=Release)](https://github.com/ShallowDream724/LearnY/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Android-3DDC84)](https://github.com/ShallowDream724/LearnY/releases)
-[![Flutter](https://img.shields.io/badge/Flutter-3.41-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
+[![Flutter](https://img.shields.io/badge/Flutter-3.47-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
 [![Stars](https://img.shields.io/github/stars/ShallowDream724/LearnY?style=flat&label=Stars)](https://github.com/ShallowDream724/LearnY/stargazers)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[下载 0.1.5](https://github.com/ShallowDream724/LearnY/releases/tag/v0.1.5) · [最新版本](https://github.com/ShallowDream724/LearnY/releases/latest) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/ShallowDream724/LearnY/issues)
+[下载 0.1.7](https://github.com/ShallowDream724/LearnY/releases/tag/v0.1.7) · [最新版本](https://github.com/ShallowDream724/LearnY/releases/latest) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/ShallowDream724/LearnY/issues)
 
-当前正式版为 0.1.5 build 42。本轮修复与验证范围见 [验收记录](docs/VALIDATION_2026-10-08.md)。
+当前正式版为 0.1.7 build 46。查看[更新内容与安装说明](docs/releases/0.1.7.md)。
 
 如果这个项目对你有帮助，欢迎点一个 Star，这会让 LearnY 更容易被更多同学看到。
 
@@ -42,7 +42,7 @@ LearnY 面向清华大学网络学堂的日常使用场景，围绕课程、作�
 
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
-| Android | 已提供正式版 | 下载 APK 安装 |
+| Android ARM64 | 已提供正式版 | 下载 `arm64-v8a.apk` 覆盖安装 |
 | Windows x64 | 已提供正式版 | 下载免安装 ZIP，完整解压后运行 `learn_y.exe`，保留同目录 DLL 与 `data/` |
 | iOS | 暂未公开提供 | 仓库中保留了 iOS 工程，但目前没有 macOS / Xcode 打包与签名环境 |
 
@@ -94,14 +94,14 @@ LearnY 面向清华大学网络学堂的日常使用场景，围绕课程、作�
 | Local Data | Drift / SQLite |
 | Network | Dio + CookieJar |
 | Secure Storage | flutter_secure_storage |
-| File Preview | pdfrx + archive + external open fallback |
+| File Preview | pdfrx + archive + UnRAR |
 
 ## 开发
 
 ### 环境
 
-- Flutter 3.41.x
-- Dart 3.11.x
+- Flutter 3.47.x
+- Dart 3.13.x
 - Android SDK
 
 ### 启动
@@ -142,4 +142,4 @@ flutter build apk --release
 
 ## License
 
-MIT
+项目自有代码采用 MIT 许可。第三方组件沿用各自许可，包括 [UnRAR](third_party/unrar/third_party/unrar/license.txt)。
