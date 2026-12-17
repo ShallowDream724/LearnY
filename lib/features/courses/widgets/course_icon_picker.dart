@@ -3,11 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/design/app_materials.dart';
-import '../../../core/design/app_surfaces.dart';
 import '../../../core/design/app_theme_colors.dart';
 import '../../../core/design/course_icons/course_icon.dart';
 import '../../../core/design/course_icons/course_icon_catalog.dart';
 import '../../../core/design/responsive.dart';
+import '../../../core/design/study_panel.dart';
 import '../../../core/design/typography.dart';
 
 @immutable
@@ -26,48 +26,20 @@ Future<CourseIconPickerResult?> showCourseIconPickerSheet(
   String courseName = '',
   String courseId = '',
   String? accentKey,
-}) {
-  Widget content(BuildContext context) => CourseIconPicker(
-    selectedIconKey: selectedIconKey,
-    courseName: courseName,
-    courseId: courseId,
-    accentKey: accentKey,
-  );
-  if (MediaQuery.sizeOf(context).width >= 600) {
-    return showDialog<CourseIconPickerResult>(
-      context: context,
-      builder: (context) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          width: 680,
-          height: math.min(700, MediaQuery.sizeOf(context).height * .84),
-          child: content(context),
-        ),
-      ),
-    );
-  }
-  return showModalBottomSheet<CourseIconPickerResult>(
-    context: context,
-    useRootNavigator: true,
-    useSafeArea: true,
-    isScrollControlled: true,
-    showDragHandle: true,
-    clipBehavior: Clip.antiAlias,
-    sheetAnimationStyle: AnimationStyle(duration: AppMotion.duration(context)),
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SizedBox(
-        height: math.min(
-          MediaQuery.sizeOf(context).height * .84,
-          MediaQuery.sizeOf(context).height -
-              MediaQuery.viewInsetsOf(context).bottom -
-              64,
-        ),
-        child: content(context),
-      ),
+}) => showStudyPanel(
+  context,
+  maxWidth: 680,
+  builder: (context) => SizedBox(
+    width: 680,
+    height: math.min(700, MediaQuery.sizeOf(context).height * .78),
+    child: CourseIconPicker(
+      selectedIconKey: selectedIconKey,
+      courseName: courseName,
+      courseId: courseId,
+      accentKey: accentKey,
     ),
-  );
-}
+  ),
+);
 
 class CourseIconPicker extends StatefulWidget {
   const CourseIconPicker({
@@ -134,44 +106,13 @@ class _CourseIconPickerState extends State<CourseIconPicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 12, 8),
-          child: Row(
-            children: [
-              CourseIcon(option: selected, color: accent, size: 40),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '课程图标',
-                      style: AppTypography.titleLarge.copyWith(color: c.text),
-                    ),
-                    if (widget.courseName.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        widget.courseName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.bodySmall.copyWith(
-                          color: c.subtitle,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: '关闭',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
+        StudyPanelHeader(
+          title: '课程图标',
+          subtitle: widget.courseName,
+          leading: CourseIcon(option: selected, color: accent, size: 34),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
           child: TextField(
             controller: _search,
             onChanged: (_) => _filterChanged(),
@@ -196,32 +137,34 @@ class _CourseIconPickerState extends State<CourseIconPicker> {
         Expanded(
           child: visible.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '没有找到图标',
-                        style: AppTypography.bodyMedium.copyWith(
-                          color: c.subtitle,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '没有找到图标',
+                          style: AppTypography.bodyMedium.copyWith(
+                            color: c.subtitle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(
-                        onPressed: () {
-                          _search.clear();
-                          _group = null;
-                          _filterChanged();
-                        },
-                        child: const Text('显示全部'),
-                      ),
-                    ],
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () {
+                            _search.clear();
+                            _group = null;
+                            _filterChanged();
+                          },
+                          child: const Text('显示全部'),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final textScale = MediaQuery.textScalerOf(context);
                     final columns =
-                        ((constraints.maxWidth - 48) / textScale.scale(86))
+                        ((constraints.maxWidth - 36) / textScale.scale(82))
                             .floor()
                             .clamp(2, 7);
                     final cellHeight = 64 + textScale.scale(13) * 1.4;
@@ -232,12 +175,7 @@ class _CourseIconPickerState extends State<CourseIconPicker> {
                         controller: _scroll,
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
-                        padding: EdgeInsets.fromLTRB(
-                          24,
-                          0,
-                          24,
-                          20 + MediaQuery.paddingOf(context).bottom,
-                        ),
+                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: columns,
                           mainAxisExtent: cellHeight,
@@ -295,8 +233,9 @@ class _CourseIconPickerState extends State<CourseIconPicker> {
           },
         ),
     ];
-    const padding = EdgeInsets.fromLTRB(24, 4, 24, 12);
-    if (usesDesktopControls(context)) {
+    const padding = EdgeInsets.fromLTRB(18, 4, 18, 10);
+    if (MediaQuery.sizeOf(context).width >= 720 &&
+        MediaQuery.textScalerOf(context).scale(13) <= 16) {
       return Padding(
         padding: padding,
         child: Wrap(spacing: 8, runSpacing: 4, children: choices),

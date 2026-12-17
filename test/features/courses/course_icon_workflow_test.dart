@@ -116,9 +116,15 @@ void main() {
     );
     final repository = container.read(courseDisplayPrefsRepositoryProvider);
 
-    Future<void> pickCompass() async {
-      await tester.tap(find.byTooltip('更换图标'));
+    Future<void> openIconPicker() async {
+      await tester.tap(find.byTooltip('课程选项'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('更换图标'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pickCompass() async {
+      await openIconPicker();
       await tester.enterText(find.byType(TextField), 'compass');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('compass')));
@@ -187,8 +193,7 @@ void main() {
 
     controller.beginEditing([_card.copyWith(iconKey: 'compass')]);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更换图标'));
-    await tester.pumpAndSettle();
+    await openIconPicker();
     await tester.tap(find.byKey(const ValueKey('default-icon')));
     await tester.pumpAndSettle();
     expect(

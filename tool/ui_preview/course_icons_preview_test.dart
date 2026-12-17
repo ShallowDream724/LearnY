@@ -272,6 +272,13 @@ void main() {
           ? find.byTooltip(label)
           : find.text(label),
     );
+    Future<void> openIconPicker() async {
+      await tester.tap(find.byTooltip('课程选项').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更换图标'));
+      await tester.pumpAndSettle();
+    }
+
     Future<void> openWallpaperPicker() async {
       await selectPage('我的');
       await settleStorage();
@@ -327,8 +334,7 @@ void main() {
     if (!sceneStudy) {
       await tester.tap(find.byTooltip('编辑课程'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('更换图标').first);
-      await tester.pumpAndSettle();
+      await openIconPicker();
       await capture('course_icon_picker_windows', 2);
       await tester.tap(find.byTooltip('关闭'));
       await tester.pumpAndSettle();
@@ -421,8 +427,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('编辑课程'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更换图标').first);
-    await tester.pumpAndSettle();
+    await openIconPicker();
     await capture('course_icon_picker_android', 3);
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();

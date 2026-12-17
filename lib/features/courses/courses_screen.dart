@@ -5,13 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/design/action_sheet.dart';
 import '../../core/design/app_theme_colors.dart';
 import '../../core/design/app_surfaces.dart';
 import '../../core/design/app_toast.dart';
 import '../../core/design/colors.dart';
 import '../../core/design/cooldown_toast.dart';
 import '../../core/design/shimmer.dart';
+import '../../core/design/study_menu_anchor.dart';
 import '../../core/design/typography.dart';
 import '../../core/design/study_sliver_app_bar.dart';
 import '../../core/providers/sync_models.dart';
@@ -37,7 +37,7 @@ typedef _CourseExtentSignature = ({
   double width,
   TextScaler textScaler,
   TextDirection textDirection,
-  bool isEditing,
+  Locale? locale,
   String fontFamily,
 });
 
@@ -50,6 +50,7 @@ class CoursesScreen extends ConsumerStatefulWidget {
 
 class _CoursesScreenState extends ConsumerState<CoursesScreen> {
   final _scrollController = ScrollController();
+  final _isScrolled = ValueNotifier(false);
   final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   final _cardExtents =
       <String, ({_CourseExtentSignature signature, double extent})>{};
@@ -69,12 +70,20 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
       scrollController: _scrollController,
       onScrolled: _reorderAfterScroll,
     );
+    _scrollController.addListener(_updateToolbarOverlap);
+  }
+
+  void _updateToolbarOverlap() {
+    // The grid begins 8 dp below the toolbar, so its resting state can stay
+    // transparent while the fixed editing controls gain a surface on overlap.
+    _isScrolled.value = _scrollController.offset > 8;
   }
 
   @override
   void dispose() {
     _dragAutoScroller.dispose();
     _scrollController.dispose();
+    _isScrolled.dispose();
     super.dispose();
   }
 
@@ -94,13 +103,7 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
     }
 
     if (workbenchState.hasChanges) {
-      final confirmed = await AppActionSheet.show(
-        context,
-        title: '放弃当前课程编排？',
-        subtitle: '未保存的顺序、图标、简称和颜色修改会丢失。',
-        confirmLabel: '放弃修改',
-        confirmColor: AppColors.error,
-      );
+      final confirmed = await showDiscardCourseEdits(context);
       if (!mounted || confirmed != true) {
         return;
       }
@@ -112,6 +115,11 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
 
   Future<void> _handleSave() async {
     if (_isSaving) return;
+    final state = ref.read(courseWorkbenchControllerProvider);
+    if (!state.hasChanges) {
+      await _handleCancel(state);
+      return;
+    }
     setState(() => _isSaving = true);
     _clearTransientDragState(clearWorkbenchState: false);
     try {
@@ -231,23 +239,12 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
     );
   }
 
-  void _handleCardTap(
-    ResolvedCourseCardModel card,
-    bool isEditing,
-    List<ResolvedCourseCardModel> sourceCards,
-  ) {
+  void _handleCardTap(ResolvedCourseCardModel card, bool isEditing) {
     if (isEditing) {
       _openCardMenu(card);
       return;
     }
     context.push(Routes.courseDetail(card.course.id));
-  }
-
-  void _handleBrowseLongPress(
-    ResolvedCourseCardModel card,
-    List<ResolvedCourseCardModel> cards,
-  ) {
-    _enterEditMode(cards);
   }
 
   void _handleGlobalPointerMove(PointerMoveEvent event) {
@@ -369,68 +366,28 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              StudySliverAppBar(
-                toolbarHeight: semesterToolbarHeight(context),
-                titleSpacing: pageGutter(context),
-                pinned: workbenchState.isEditing,
-                backgroundColor: workbenchState.isEditing
-                    ? c.surface
-                    : Colors.transparent,
-                leading: workbenchState.isEditing
-                    ? TextButton(
-                        onPressed: _isSaving
-                            ? null
-                            : () => _handleCancel(workbenchState),
-                        child: const Text('取消'),
-                      )
-                    : null,
-                leadingWidth: workbenchState.isEditing ? 68 : null,
-                title: workbenchState.isEditing
-                    ? Text(
-                        '编辑课程',
-                        style: AppTypography.headlineMedium.copyWith(
-                          color: c.text,
+              if (workbenchState.isEditing)
+                _buildEditingToolbar(context, workbenchState)
+              else
+                StudySliverAppBar(
+                  toolbarHeight: semesterToolbarHeight(context),
+                  titleSpacing: pageGutter(context),
+                  actionsPadding: EdgeInsetsDirectional.only(
+                    end: pageGutter(context) - 8,
+                  ),
+                  title: const SemesterPageTitle(title: '课程'),
+                  actions: [
+                    if (cardsAsync.valueOrNull?.isNotEmpty == true)
+                      Tooltip(
+                        message: '编辑课程',
+                        child: TextButton(
+                          onPressed: () =>
+                              _enterEditMode(cardsAsync.valueOrNull!),
+                          child: const Text('整理课程'),
                         ),
-                      )
-                    : const SemesterPageTitle(title: '课程'),
-                actions: workbenchState.isEditing
-                    ? [
-                        PopupMenuButton<String>(
-                          enabled: !_isSaving,
-                          tooltip: '更多',
-                          onSelected: (value) {
-                            if (value == 'reset-order') {
-                              ref
-                                  .read(
-                                    courseWorkbenchControllerProvider.notifier,
-                                  )
-                                  .restoreDefaultOrder();
-                            }
-                          },
-                          itemBuilder: (context) => const [
-                            PopupMenuItem<String>(
-                              value: 'reset-order',
-                              child: Text('恢复默认排序'),
-                            ),
-                          ],
-                        ),
-                        TextButton(
-                          onPressed: _isSaving ? null : _handleSave,
-                          child: Text(_isSaving ? '保存中' : '完成'),
-                        ),
-                      ]
-                    : [
-                        if (cardsAsync.valueOrNull?.isNotEmpty == true)
-                          Tooltip(
-                            message: '编辑课程',
-                            child: TextButton(
-                              onPressed: () =>
-                                  _enterEditMode(cardsAsync.valueOrNull!),
-                              child: const Text('整理课程'),
-                            ),
-                          ),
-                      ],
-              ),
+                      ),
+                  ],
+                ),
               cardsAsync.when(
                 loading: () => const SliverFillRemaining(child: ListSkeleton()),
                 error: (error, _) => _buildError(c),
@@ -454,6 +411,72 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildEditingToolbar(
+    BuildContext context,
+    CourseWorkbenchState state,
+  ) {
+    final c = context.colors;
+    final gutter = pageGutter(context);
+    final canResetOrder = state.draftCards.indexed.any(
+      (entry) => entry.$1 != entry.$2.defaultSortOrder,
+    );
+    final actions = [
+      StudyMenuButton<String>(
+        enabled: !_isSaving,
+        tooltip: '排序选项',
+        onSelected: (_) => _workbenchController.restoreDefaultOrder(),
+        items: [
+          StudyMenuItem(
+            value: 'reset-order',
+            label: '恢复默认排序',
+            icon: Icons.restart_alt_rounded,
+            enabled: canResetOrder,
+          ),
+        ],
+      ),
+      TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: c.subtitle,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+        ),
+        onPressed: _isSaving ? null : () => _handleCancel(state),
+        child: const Text('取消'),
+      ),
+      TextButton(
+        style: TextButton.styleFrom(
+          textStyle: AppTypography.labelLarge.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+        ),
+        onPressed: _isSaving ? null : _handleSave,
+        child: Text(_isSaving ? '保存中' : '完成'),
+      ),
+    ];
+    return ValueListenableBuilder(
+      valueListenable: _isScrolled,
+      builder: (context, isScrolled, _) => StudySliverAppBar(
+        toolbarHeight: semesterToolbarHeight(context),
+        titleSpacing: 0,
+        actionsPadding: EdgeInsetsDirectional.only(end: gutter),
+        pinned: true,
+        backgroundColor: isScrolled ? c.bg : Colors.transparent,
+        title: Padding(
+          padding: EdgeInsetsDirectional.only(start: gutter, end: 4),
+          child: Text(
+            '整理课程',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.headlineSmall.copyWith(color: c.text),
+          ),
+        ),
+        actions: actions,
       ),
     );
   }
@@ -506,7 +529,6 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
             context,
             card: cards[index],
             width: cardWidth,
-            isEditing: workbenchState.isEditing,
           );
           rowExtents[index ~/ cols] = math.max(
             rowExtents[index ~/ cols],
@@ -562,7 +584,6 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
     BuildContext context, {
     required ResolvedCourseCardModel card,
     required double width,
-    required bool isEditing,
   }) {
     final signature = (
       title: card.displayTitle,
@@ -573,18 +594,13 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
       width: width,
       textScaler: MediaQuery.textScalerOf(context),
       textDirection: Directionality.of(context),
-      isEditing: isEditing,
+      locale: Localizations.maybeLocaleOf(context),
       fontFamily: AppTypography.fontFamily,
     );
     final cached = _cardExtents[card.course.id];
     if (cached?.signature == signature) return cached!.extent;
 
-    final extent = CourseCardTile.gridExtent(
-      context,
-      card: card,
-      width: width,
-      isEditing: isEditing,
-    );
+    final extent = CourseCardTile.gridExtent(context, card: card, width: width);
     _cardExtents[card.course.id] = (signature: signature, extent: extent);
     return extent;
   }
@@ -607,12 +623,13 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
       key: ValueKey('course-card-${card.course.id}'),
       card: card,
       isEditing: workbenchState.isEditing,
-      onTap: () => _handleCardTap(card, workbenchState.isEditing, allCards),
-      onMenu: (anchor) => _openCardMenu(card, anchor),
-      onChooseIcon: () => _chooseCardIcon(card),
+      onTap: _isSaving
+          ? null
+          : () => _handleCardTap(card, workbenchState.isEditing),
+      onMenu: _isSaving ? null : (anchor) => _openCardMenu(card, anchor),
       onLongPress: workbenchState.isEditing
           ? null
-          : () => _handleBrowseLongPress(card, allCards),
+          : () => _enterEditMode(allCards),
     );
     final cardWidget = _AnimatedDragCard(
       isDragging: isDragging,
@@ -674,12 +691,12 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
                   color: Colors.transparent,
                   child: CourseCardTile(
                     card: card,
-                    isEditing: true,
+                    isEditing: false,
                     onTap: () {},
                   ),
                 ),
               ),
-              placeholder: _DragPlaceholderCard(card: card),
+              placeholder: const SizedBox.expand(),
               onStarted: () => _handleDragStarted(card.course.id, controller),
               onFinished: () => _handleDragFinished(controller),
               child: cardWidget,
@@ -724,25 +741,6 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
     return localPosition.dx < targetSize.width / 2
         ? targetIndex
         : targetIndex + 1;
-  }
-}
-
-class _DragPlaceholderCard extends StatelessWidget {
-  const _DragPlaceholderCard({required this.card});
-
-  final ResolvedCourseCardModel card;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Visibility(
-        visible: false,
-        maintainState: true,
-        maintainAnimation: true,
-        maintainSize: true,
-        child: CourseCardTile(card: card, isEditing: true, onTap: () {}),
-      ),
-    );
   }
 }
 
